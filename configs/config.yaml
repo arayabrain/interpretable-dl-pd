@@ -1,0 +1,21 @@
+train_name: train-name
+
+# ----------------
+num_classes: 10
+in_dim: 784
+
+hid_dim: 128
+num_layers: 3
+# ----------------
+
+batch_size: 128
+lr: 0.001
+epochs: 50
+
+device: cuda:0
+seed: 0
+
+# Specifies hydra logging directory
+hydra:
+  run:
+    dir: ./outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}_${train_name}
