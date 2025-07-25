@@ -1,1 +1,1 @@
-from .model import MLPClassifier
+from .model import LSTMClassifier

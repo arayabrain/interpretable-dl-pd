@@ -1,20 +1,13 @@
 import torch
 from torch import nn
 
-
-class MLPClassifier(nn.Module):
-    def __init__(self, in_dim, out_dim, hid_dim=128, num_layers=3):
-        super(MLPClassifier, self).__init__()
-
-        layers = []
-        layers.append(nn.Linear(in_dim, hid_dim))
-        layers.append(nn.ReLU())
-        for _ in range(num_layers - 1):
-            layers.append(nn.Linear(hid_dim, hid_dim))
-            layers.append(nn.ReLU())
-        layers.append(nn.Linear(hid_dim, out_dim))
-
-        self.model = nn.Sequential(*layers)
+class LSTMClassifier(nn.Module):
+    def __init__(self, input_dim, hidden_dim=64, num_layers=2, num_classes=2):
+        super(LSTMClassifier, self).__init__()
+        self.lstm = nn.LSTM(input_dim, hidden_dim, num_layers, batch_first=True)
+        self.classifier = nn.Linear(hidden_dim, num_classes)
 
     def forward(self, x):
-        return self.model(x)
+        out, _ = self.lstm(x)  # out: (batch, seq_len, hidden_dim)
+        last_hidden = out[:, -1, :]  # Use last time-step
+        return self.classifier(last_hidden)
