@@ -19,7 +19,7 @@ class ZebraWritingDataset (Dataset):
 
     def _fit_scaler(self):
         all_data = []
-        for path, _ in self.samples:
+        for path, *_ in self.samples:
             df = pd.read_csv(path)
             x = df[self.feature_cols].values
             all_data.append(x)
@@ -30,7 +30,13 @@ class ZebraWritingDataset (Dataset):
         return len(self.samples)
 
     def __getitem__(self, idx):
-        path, label = self.samples[idx]
+        entry = self.samples[idx]
+        if len(entry) == 2:
+            path, label = entry
+            start_idx = 0
+        else:
+            path, label, start_idx = entry
+
         df = pd.read_csv(path)
         x = df[self.feature_cols].values.astype(np.float32)
 
@@ -42,19 +48,30 @@ class ZebraWritingDataset (Dataset):
                 pad = np.zeros((self.seq_len - len(x), x.shape[1]))
                 x = np.vstack([x, pad])
             else:
-                x = x[:self.seq_len]
+                x = x[start_idx:start_idx + self.seq_len]
 
         return torch.tensor(x, dtype=torch.float32), torch.tensor(label, dtype=torch.long)
 
 def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_ratio=0.2, seed=42):
-    label_map = {"CTR": 0, "PD": 1}
+    label_map = {"CTL": 0, "PD": 1}
     samples = []
-    for label_name in os.listdir(root_dir):
+    for label_name in label_map:
         label_dir = os.path.join(root_dir, label_name)
         if os.path.isdir(label_dir):
             for f in glob.glob(os.path.join(label_dir, "*.csv")):
-                samples.append((f, label_map[label_name]))
+                #samples.append((f, label_map[label_name]))
+                df = pd.read_csv(f)
+                x = df[feature_cols].values
+                label = label_map[label_name]
 
+                if seq_len is None or len(x) < seq_len:
+                    samples.append((f, label))  #fallback for short sequences
+                else:
+                    #stride = seq_len // 2  # 50% overlap
+                    stride = seq_len #no overlap, so 0-200, 200-400, etc.
+                    for start in range(0, len(x) - seq_len + 1, stride):
+                        samples.append((f, label, start))
+    
     np.random.seed(seed)
     np.random.shuffle(samples)
 
@@ -65,15 +82,15 @@ def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_rati
     scaler = None
     if normalize:
         all_train_data = []
-        for path, _ in train_samples:
+        for path, *_ in train_samples:
             df = pd.read_csv(path)
             x = df[feature_cols].values
             all_train_data.append(x)
         all_train_data = np.vstack(all_train_data)
         scaler = StandardScaler().fit(all_train_data)
 
-    train_dataset = ZebraWritingDataset (train_samples, feature_cols, seq_len, normalize, scaler)
-    test_dataset = ZebraWritingDataset (test_samples, feature_cols, seq_len, normalize, scaler)
+    train_dataset = ZebraWritingDataset(train_samples, feature_cols, seq_len, normalize, scaler)
+    test_dataset = ZebraWritingDataset(test_samples, feature_cols, seq_len, normalize, scaler)
 
     return train_dataset, test_dataset
 
