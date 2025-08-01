@@ -43,14 +43,14 @@ def run(args: DictConfig) -> None:
     ]
 
     # Hyperparameters
-    SEQ_LEN = 2600 #TODO what is the range overall?
+    SEQ_LEN = 200
     BATCH_SIZE = 2
     HIDDEN_DIM = 64
     NUM_CLASSES = 2
-    NUM_EPOCHS = 10
+    NUM_EPOCHS = 200
     LEARNING_RATE = 0.001
-    TEST_RATIO = 0.2
-    SAVE_EVERY_N_EPOCHS = 5
+    TEST_RATIO = 0.15
+    SAVE_EVERY_N_EPOCHS = 20
 
     # Save/Load
     SAVE_PATH = "saved_models"
@@ -140,11 +140,19 @@ def run(args: DictConfig) -> None:
             torch.save(model.state_dict(), model_path)
             print(f"Model saved at epoch {epoch+1} to {model_path}")
 
-        #TODO
-        #writer.add_scalar("Loss/train", np.mean(train_loss), epoch)
-        #writer.add_scalar("Loss/test", np.mean(test_loss), epoch)
-        #writer.add_scalar("Accuracy/train", np.mean(train_acc), epoch)
-        #writer.add_scalar("Accuracy/test", np.mean(test_acc), epoch)
+        #tensorBoard logging
+        writer.add_scalar("Loss/train", total_loss / len(train_loader), epoch)
+        writer.add_scalar("Accuracy/train", acc, epoch)
+        if test_total > 0:
+            test_loss = 0
+            with torch.no_grad():
+                for x, y in test_loader:
+                    x, y = x.to(device), y.to(device)
+                    outputs = model(x)
+                    loss = criterion(outputs, y)
+                    test_loss += loss.item()
+            writer.add_scalar("Loss/test", test_loss / len(test_loader), epoch)
+            writer.add_scalar("Accuracy/test", test_acc, epoch)
 
     writer.close()
 
