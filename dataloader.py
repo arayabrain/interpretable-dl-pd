@@ -54,31 +54,40 @@ class ZebraWritingDataset (Dataset):
 
 def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_ratio=0.2, seed=42):
     label_map = {"CTL": 0, "PD": 1}
-    samples = []
+
+    # first, collect files only (not samples)
+    file_label_pairs = []
     for label_name in label_map:
         label_dir = os.path.join(root_dir, label_name)
         if os.path.isdir(label_dir):
             for f in glob.glob(os.path.join(label_dir, "*.csv")):
-                #samples.append((f, label_map[label_name]))
-                df = pd.read_csv(f)
-                x = df[feature_cols].values
-                label = label_map[label_name]
+                file_label_pairs.append((f, label_map[label_name]))
 
-                if seq_len is None or len(x) < seq_len:
-                    samples.append((f, label))  #fallback for short sequences
-                else:
-                    #stride = seq_len // 2  # 50% overlap
-                    stride = seq_len #no overlap, so 0-200, 200-400, etc.
-                    for start in range(0, len(x) - seq_len + 1, stride):
-                        samples.append((f, label, start))
-    
+    #file-level splitting
     np.random.seed(seed)
-    np.random.shuffle(samples)
+    np.random.shuffle(file_label_pairs)
+    test_size = int(len(file_label_pairs) * test_ratio)
+    test_files = file_label_pairs[:test_size]
+    train_files = file_label_pairs[test_size:]
 
-    test_size = int(len(samples) * test_ratio)
-    test_samples = samples[:test_size]
-    train_samples = samples[test_size:]
+    # sequencingn after split
+    def expand_sequences(file_list):
+        sequences = []
+        for f, label in file_list:
+            df = pd.read_csv(f)
+            x = df[feature_cols].values
+            if seq_len is None or len(x) < seq_len:
+                sequences.append((f, label))
+            else:
+                stride = seq_len // 2  #seq_len // 2 for 50% overlap
+                for start in range(0, len(x) - seq_len + 1, stride):
+                    sequences.append((f, label, start))
+        return sequences
 
+    train_samples = expand_sequences(train_files)
+    test_samples = expand_sequences(test_files)
+
+    #fit scaler only on train data
     scaler = None
     if normalize:
         all_train_data = []

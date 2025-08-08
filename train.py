@@ -11,9 +11,14 @@ from torch.utils.tensorboard import SummaryWriter
 import hydra
 from omegaconf import DictConfig
 from tqdm import tqdm
+import yaml
 
 from dataloader import get_dataloaders
 from models import LSTMClassifier
+from models import LSTMAttentionClassifier
+from models import BiLSTMAttentionClassifier
+from models import TransformerClassifier
+from models import LSTMCNNClassifier
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
@@ -22,40 +27,30 @@ def run(args: DictConfig) -> None:
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
+    # load configs
+    with open("./configs/config.yaml", "r") as file:
+        config = yaml.safe_load(file)
+
     # --------------
     #  Dataloaders
     # --------------
 
-    #TODO confirm necessary cols?
-    feature_cols = [
-    "Pressure", "Angle", "GyroX", "GyroY", "GyroZ",
-    "GyroX*GyroY*GyroZ",
-    "SQRT(GyroX^2+GyroY^2+GyroZ^2)",
-    "AccelX", "AccelY", "AccelZ",
-    "AccelX*AccelY*AccelZ",
-    "SQRT(AccelX^2+AccelY^2+AccelZ^2)",
-    "VelocityX=(PositionXn-PositionXn-1)/Δt",
-    "VelocityY=(PositionYn-PositionYn-1)/Δt",
-    "VelocityZ=(PositionZn-PositionZn-1)/Δt",
-    "SQRT(VelocityX^2+VelocityY^2+VelocityZ^2)",
-    "PosX", "PosY", "PosZ",
-    "SQRT(PosX^2+PosY^2+PosZ^2)"
-    ]
+    feature_cols = config["features"]
 
     # Hyperparameters
-    SEQ_LEN = 200
-    BATCH_SIZE = 2
-    HIDDEN_DIM = 64
-    NUM_CLASSES = 2
-    NUM_EPOCHS = 200
-    LEARNING_RATE = 0.001
-    TEST_RATIO = 0.15
-    SAVE_EVERY_N_EPOCHS = 20
+    SEQ_LEN = config["seq_len"]
+    BATCH_SIZE = config["batch_size"]
+    HIDDEN_DIM = config["hid_dim"]
+    NUM_CLASSES = config["num_classes"]
+    NUM_EPOCHS = config["epochs"]
+    LEARNING_RATE = config["lr"]
+    TEST_RATIO = config["test_ratio"]
+    SAVE_EVERY_N_EPOCHS = config["save_every_n_epochs"]
 
     # Save/Load
-    SAVE_PATH = "saved_models"
-    MODEL_NAME = "lstm_model.pth"
-    LOAD_MODEL = False
+    SAVE_PATH = config["save_path"]
+    MODEL_NAME = config["model_name"]
+    LOAD_MODEL = config["load_model"]
 
     os.makedirs(SAVE_PATH, exist_ok=True)
 
@@ -76,7 +71,13 @@ def run(args: DictConfig) -> None:
     # --------------
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = LSTMClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    #TODO set this via config
+    #model = LSTMClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    #model = LSTMAttentionClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    #model = BiLSTMAttentionClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    #model = TransformerClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    model = LSTMCNNClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+
     model.to(device)
 
     if LOAD_MODEL:
