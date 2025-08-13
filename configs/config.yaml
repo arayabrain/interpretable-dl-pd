@@ -1,19 +1,48 @@
-train_name: train-name
+train_name: reduced-feats-ACTUALLY-fixedleak-regLSTM
 
 # ----------------
-num_classes: 10
+num_classes: 2
 in_dim: 784
 
-hid_dim: 128
+hid_dim: 64
 num_layers: 3
 # ----------------
 
-batch_size: 128
-lr: 0.001
-epochs: 50
+batch_size: 64
+lr: 0.0001
+test_ratio: 0.15
+epochs: 100
+seq_len: 200
 
-device: cuda:0
+model_name: hparam_overlap_lessfeatures_ACTUALLY-fixedleak-regLSTM.pth
+save_every_n_epochs: 20
+save_path: saved_models
+load_model: false
+
+device: cuda:0 #TODO apply...
 seed: 0
+
+features:
+  - Pressure
+  - Angle
+  - GyroX
+  - GyroY
+  - GyroZ
+  - GyroX*GyroY*GyroZ
+  - SQRT(GyroX^2+GyroY^2+GyroZ^2)
+  - AccelX
+  - AccelY
+  - AccelZ
+  - AccelX*AccelY*AccelZ
+  - SQRT(AccelX^2+AccelY^2+AccelZ^2)
+  - VelocityX=(PositionXn-PositionXn-1)/Δt
+  - VelocityY=(PositionYn-PositionYn-1)/Δt
+  - VelocityZ=(PositionZn-PositionZn-1)/Δt
+  - SQRT(VelocityX^2+VelocityY^2+VelocityZ^2)
+  - PosX
+  - PosY
+  - PosZ
+  - SQRT(PosX^2+PosY^2+PosZ^2)
 
 # Specifies hydra logging directory
 hydra:

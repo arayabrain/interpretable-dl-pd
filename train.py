@@ -1,6 +1,9 @@
 import sys
+import os
 import numpy as np
 import torch
+import torch.nn as nn
+from torch.optim import Adam
 import torch.nn.functional as F
 from torchvision import transforms, datasets
 from torchmetrics import Accuracy
@@ -8,8 +11,14 @@ from torch.utils.tensorboard import SummaryWriter
 import hydra
 from omegaconf import DictConfig
 from tqdm import tqdm
+import yaml
 
-from models import MLPClassifier
+from dataloader import get_dataloaders
+from models import LSTMClassifier
+from models import LSTMAttentionClassifier
+from models import BiLSTMAttentionClassifier
+from models import TransformerClassifier
+from models import LSTMCNNClassifier
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
@@ -18,34 +27,65 @@ def run(args: DictConfig) -> None:
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
+    # load configs
+    with open("./configs/config.yaml", "r") as file:
+        config = yaml.safe_load(file)
+
     # --------------
     #  Dataloaders
     # --------------
-    transform = transforms.Compose(
-        [transforms.ToTensor(), transforms.Lambda(lambda x: x.view(-1))]
+
+    feature_cols = config["features"]
+
+    # Hyperparameters
+    SEQ_LEN = config["seq_len"]
+    BATCH_SIZE = config["batch_size"]
+    HIDDEN_DIM = config["hid_dim"]
+    NUM_CLASSES = config["num_classes"]
+    NUM_EPOCHS = config["epochs"]
+    LEARNING_RATE = config["lr"]
+    TEST_RATIO = config["test_ratio"]
+    SAVE_EVERY_N_EPOCHS = config["save_every_n_epochs"]
+
+    # Save/Load
+    SAVE_PATH = config["save_path"]
+    MODEL_NAME = config["model_name"]
+    LOAD_MODEL = config["load_model"]
+
+    os.makedirs(SAVE_PATH, exist_ok=True)
+
+    # Load data
+    train_loader, test_loader = get_dataloaders(
+        root_dir="./data",
+        feature_cols=feature_cols,
+        seq_len=SEQ_LEN,
+        batch_size=BATCH_SIZE,
+        test_ratio=TEST_RATIO
     )
-    train_loader = torch.utils.data.DataLoader(
-        datasets.MNIST("./data", train=True, transform=transform, download=True),
-        batch_size=args.batch_size,
-        shuffle=True,
-    )
-    test_loader = torch.utils.data.DataLoader(
-        datasets.MNIST("./data", train=False, transform=transform, download=True),
-        batch_size=args.batch_size,
-        shuffle=False,
-    )
+
+    print(f"Train samples: {len(train_loader.dataset)}")
+    print(f"Test samples: {len(test_loader.dataset)}")
 
     # --------------
     #     Model
     # --------------
-    model = MLPClassifier(
-        args.in_dim,
-        args.num_classes,
-        hid_dim=args.hid_dim,
-        num_layers=args.num_layers,
-    ).to(args.device)
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    #TODO set this via config
+    #model = LSTMClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    #model = LSTMAttentionClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    #model = BiLSTMAttentionClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    #model = TransformerClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+    model = LSTMCNNClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+
+    model.to(device)
+
+    if LOAD_MODEL:
+        model.load_state_dict(torch.load(os.path.join(SAVE_PATH, MODEL_NAME)))
+        print(f"Loaded model: {MODEL_NAME}")
+
+    optimizer = Adam(model.parameters(), lr=LEARNING_RATE)
+    criterion = nn.CrossEntropyLoss()
 
     # --------------
     #   Training
@@ -55,45 +95,65 @@ def run(args: DictConfig) -> None:
     log_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
     writer = SummaryWriter(log_dir=log_dir)
 
-    for epoch in range(args.epochs):
-        train_loss, train_acc = [], []
-        test_loss, test_acc = [], []
-
+    for epoch in range(NUM_EPOCHS):
         model.train()
-        for images, labels in tqdm(
-            train_loader, desc=f"Epoch {epoch + 1}/{args.epochs} train"
-        ):
-            images, labels = images.to(args.device), labels.to(args.device)
+        total_loss = 0
+        correct = 0
+        total = 0
 
-            preds = model(images)
-
-            loss = F.cross_entropy(preds, labels)
-
+        for x, y in train_loader:
+            x, y = x.to(device), y.to(device)
             optimizer.zero_grad()
+            outputs = model(x)
+            loss = criterion(outputs, y)
             loss.backward()
             optimizer.step()
 
-            train_loss.append(loss.item())
-            train_acc.append(accuracy(preds, labels).item())
+            total_loss += loss.item()
+            preds = outputs.argmax(dim=1)
+            correct += (preds == y).sum().item()
+            total += y.size(0)
 
+        acc = correct / total
+        print(f"[Epoch {epoch+1}/{NUM_EPOCHS}] Train Loss: {total_loss:.4f} | Train Acc: {acc:.4f}")
+
+        # Evaluate on test set
         model.eval()
-        for images, labels in tqdm(
-            test_loader, desc=f"Epoch {epoch + 1}/{args.epochs} test"
-        ):
-            images, labels = images.to(args.device), labels.to(args.device)
+        test_correct = 0
+        test_total = 0
+        with torch.no_grad():
+            for x, y in test_loader:
+                x, y = x.to(device), y.to(device)
+                outputs = model(x)
+                preds = outputs.argmax(dim=1)
+                test_correct += (preds == y).sum().item()
+                test_total += y.size(0)
 
+        if test_total == 0:
+            print("Test set is empty, skipping evaluation.")
+        else:
+            test_acc = test_correct / test_total
+            print(f"             → Test Accuracy: {test_acc:.4f}")
+
+        # Save model
+        if (epoch + 1) % SAVE_EVERY_N_EPOCHS == 0 or (epoch + 1) == NUM_EPOCHS:
+            model_path = os.path.join(SAVE_PATH, f"{MODEL_NAME.replace('.pth', '')}_epoch{epoch+1}.pth")
+            torch.save(model.state_dict(), model_path)
+            print(f"Model saved at epoch {epoch+1} to {model_path}")
+
+        #tensorBoard logging
+        writer.add_scalar("Loss/train", total_loss / len(train_loader), epoch)
+        writer.add_scalar("Accuracy/train", acc, epoch)
+        if test_total > 0:
+            test_loss = 0
             with torch.no_grad():
-                preds = model(images)
-
-                loss = F.cross_entropy(preds, labels)
-
-            test_loss.append(loss.item())
-            test_acc.append(accuracy(preds, labels).item())
-
-        writer.add_scalar("Loss/train", np.mean(train_loss), epoch)
-        writer.add_scalar("Loss/test", np.mean(test_loss), epoch)
-        writer.add_scalar("Accuracy/train", np.mean(train_acc), epoch)
-        writer.add_scalar("Accuracy/test", np.mean(test_acc), epoch)
+                for x, y in test_loader:
+                    x, y = x.to(device), y.to(device)
+                    outputs = model(x)
+                    loss = criterion(outputs, y)
+                    test_loss += loss.item()
+            writer.add_scalar("Loss/test", test_loss / len(test_loader), epoch)
+            writer.add_scalar("Accuracy/test", test_acc, epoch)
 
     writer.close()
 
