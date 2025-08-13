@@ -1,6 +1,7 @@
 import torch
 from torch import nn
 import numpy as np
+import torch.nn.functional as F
 
 class LSTMClassifier(nn.Module):
     def __init__(self, input_dim, hidden_dim=64, num_layers=2, num_classes=2):
@@ -105,3 +106,88 @@ class LSTMCNNClassifier(nn.Module):
         cnn_out = self.cnn(conv_input).squeeze(-1)  # shape: (batch, cnn_out_channels)
         out = self.fc(cnn_out)  # shape: (batch, num_classes)
         return out
+
+def get_dropout(mode, p):
+    if mode == "dropout":
+        return nn.Dropout(p)
+    elif mode == "spatial":
+        return nn.Dropout2d(p)
+    else:
+        return nn.Identity()
+
+class ConvBlock(nn.Module):
+    def __init__(
+        self,
+        k: int,
+        D1: int,
+        D2: int,
+        ksize: int = 3,
+        drop_mode: str = "dropout",
+        p_drop: float = 0.1,
+    ) -> None:
+        super().__init__()
+
+        self.k = k
+        self.D2 = D2
+        self.in_channels = D1 if k == 0 else D2
+
+        self.conv0 = nn.Conv1d(
+            in_channels=self.in_channels,
+            out_channels=self.D2,
+            kernel_size=ksize,
+            padding="same",
+            dilation=2 ** ((2 * k) % 5),
+        )
+        self.batchnorm0 = nn.BatchNorm1d(num_features=self.D2)
+        self.conv1 = nn.Conv1d(
+            in_channels=self.D2,
+            out_channels=self.D2,
+            kernel_size=ksize,
+            padding="same",
+            dilation=2 ** ((2 * k + 1) % 5),
+        )
+        self.batchnorm1 = nn.BatchNorm1d(num_features=self.D2)
+        self.conv2 = nn.Conv1d(
+            in_channels=self.D2,
+            out_channels=2 * self.D2,
+            kernel_size=ksize,
+            padding="same",
+            dilation=2,
+        )
+        self.dropout = get_dropout(drop_mode, p_drop)
+
+    def forward(self, X: torch.Tensor) -> torch.Tensor:
+        if self.k == 0:
+            X = self.conv0(X)
+        else:
+            X = self.conv0(X) + X  # skip connection?
+
+        X = F.gelu(self.batchnorm0(X))
+
+        X = self.conv1(X) + X  # skip connection?
+        X = F.gelu(self.batchnorm1(X))
+
+        X = self.conv2(X)
+        X = F.glu(X, dim=-2)
+
+        return self.dropout(X)
+
+# TODO: review this implementation more..
+class ConvBlockClassifier(nn.Module):
+    def __init__(self, input_dim, num_classes, hidden_dim=64, num_blocks=3):
+        super().__init__()
+        self.input_proj = nn.Linear(input_dim, hidden_dim)
+        self.blocks = nn.ModuleList([
+            ConvBlock(i, hidden_dim, hidden_dim) for i in range(num_blocks)
+        ])
+        self.pool = nn.AdaptiveAvgPool1d(1)
+        self.fc = nn.Linear(hidden_dim, num_classes)
+
+    def forward(self, x):
+        # x: (batch, seq_len, input_dim)
+        x = self.input_proj(x)
+        x = x.permute(0, 2, 1)
+        for block in self.blocks:
+            x = block(x)
+        x = self.pool(x).squeeze(-1)
+        return self.fc(x)
