@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 import glob
 import os
+import re
 from sklearn.preprocessing import StandardScaler
 
 class ZebraWritingDataset (Dataset):
@@ -52,7 +53,7 @@ class ZebraWritingDataset (Dataset):
 
         return torch.tensor(x, dtype=torch.float32), torch.tensor(label, dtype=torch.long)
 
-def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_ratio=0.2, seed=42):
+def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_ratio=0.2, seed=42, tasks=None):
     label_map = {"CTL": 0, "PD": 1}
 
     # first, collect files only (not samples)
@@ -61,6 +62,11 @@ def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_rati
         label_dir = os.path.join(root_dir, label_name)
         if os.path.isdir(label_dir):
             for f in glob.glob(os.path.join(label_dir, "*.csv")):
+                #  filter tasks
+                if tasks is not None:
+                    m = re.search(r"【task(\d+)】", os.path.basename(f))
+                    if not m or int(m.group(1)) not in tasks:
+                        continue
                 file_label_pairs.append((f, label_map[label_name]))
 
     #file-level splitting
@@ -79,7 +85,7 @@ def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_rati
             if seq_len is None or len(x) < seq_len:
                 sequences.append((f, label))
             else:
-                stride = seq_len // 2  #seq_len // 2 for 50% overlap
+                stride = seq_len // 2 #seq_len // 2 for 50% overlap
                 for start in range(0, len(x) - seq_len + 1, stride):
                     sequences.append((f, label, start))
         return sequences
@@ -103,13 +109,14 @@ def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_rati
 
     return train_dataset, test_dataset
 
-def get_dataloaders(root_dir, feature_cols, seq_len=200, batch_size=32, test_ratio=0.2, normalize=True):
+def get_dataloaders(root_dir, feature_cols, seq_len=200, batch_size=32, test_ratio=0.2, normalize=True, tasks=None):
     train_dataset, test_dataset = split_dataset(
         root_dir=root_dir,
         feature_cols=feature_cols,
         seq_len=seq_len,
         test_ratio=test_ratio,
-        normalize=normalize
+        normalize=normalize,
+        tasks=tasks
     )
 
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)

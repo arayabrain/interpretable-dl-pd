@@ -1,20 +1,25 @@
-train_name: reduced-feats-ACTUALLY-fixedleak-regLSTM
+train_name: ConvBlock
+
+model: ConvBlockClassifier
+# One from below:
+# LSTMClassifier, LSTMAttentionClassifier, BiLSTMAttentionClassifier,
+# TransformerClassifier, LSTMCNNClassifier, ConvBlockClassifier
 
 # ----------------
 num_classes: 2
-in_dim: 784
+#in_dim: 784
 
 hid_dim: 64
 num_layers: 3
 # ----------------
 
-batch_size: 64
+batch_size: 32
 lr: 0.0001
 test_ratio: 0.15
-epochs: 100
+epochs: 40
 seq_len: 200
 
-model_name: hparam_overlap_lessfeatures_ACTUALLY-fixedleak-regLSTM.pth
+model_name: ConvBlock.pth # name of saved model, different from 'model'
 save_every_n_epochs: 20
 save_path: saved_models
 load_model: false
@@ -22,6 +27,7 @@ load_model: false
 device: cuda:0 #TODO apply...
 seed: 0
 
+tasks: [15]
 features:
   - Pressure
   - Angle
@@ -47,4 +53,4 @@ features:
 # Specifies hydra logging directory
 hydra:
   run:
-    dir: ./outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}_${train_name}
+    dir: ./outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}_${train_name}puts/${now:%Y-%m-%d}/${now:%H-%M-%S}_${train_name}/${now:%Y-%m-%d}/${now:%H-%M-%S}_${train_name}
