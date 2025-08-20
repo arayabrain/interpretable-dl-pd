@@ -172,20 +172,36 @@ class ConvBlock(nn.Module):
 
         return self.dropout(X)
 
-# TODO: review this implementation more..
 class ConvBlockClassifier(nn.Module):
-    def __init__(self, input_dim, num_classes, hidden_dim=64, num_blocks=3):
+    def __init__(self, input_dim, num_classes, hidden_dim=64, num_blocks=3, drop_mode="dropout", p_drop=0.1):
         super().__init__()
+
+        self.blocks = nn.ModuleList([
+            ConvBlock(i, input_dim if i == 0 else hidden_dim, hidden_dim,
+                      drop_mode=drop_mode, p_drop=p_drop) for i in range(num_blocks)
+        ])
+        
+        self.pool = nn.AdaptiveAvgPool1d(1)
+        
+        #MLP style classifier instead of a linear layer
+        self.fc = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim // 2),
+            nn.ReLU(),
+            nn.Linear(hidden_dim // 2, num_classes)
+        )
+        #TODO testing above - below is previous implementation, for ref, delete later
+        '''
         self.input_proj = nn.Linear(input_dim, hidden_dim)
         self.blocks = nn.ModuleList([
-            ConvBlock(i, hidden_dim, hidden_dim) for i in range(num_blocks)
+            ConvBlock(i, hidden_dim, hidden_dim,
+                      drop_mode=drop_mode, p_drop=p_drop) for i in range(num_blocks)
         ])
         self.pool = nn.AdaptiveAvgPool1d(1)
-        self.fc = nn.Linear(hidden_dim, num_classes)
+        self.fc = nn.Linear(hidden_dim, num_classes)'''
 
     def forward(self, x):
         # x: (batch, seq_len, input_dim)
-        x = self.input_proj(x)
+        #TODO prev, remove.. x = self.input_proj(x)
         x = x.permute(0, 2, 1)
         for block in self.blocks:
             x = block(x)

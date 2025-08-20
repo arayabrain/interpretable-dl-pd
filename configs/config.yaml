@@ -1,6 +1,6 @@
-train_name: ConvBlock
+train_name: LSTMClassifier_
 
-model: ConvBlockClassifier
+model: LSTMClassifier
 # One from below:
 # LSTMClassifier, LSTMAttentionClassifier, BiLSTMAttentionClassifier,
 # TransformerClassifier, LSTMCNNClassifier, ConvBlockClassifier
@@ -11,15 +11,16 @@ num_classes: 2
 
 hid_dim: 64
 num_layers: 3
+dropout: 0.3
 # ----------------
 
 batch_size: 32
 lr: 0.0001
 test_ratio: 0.15
-epochs: 40
+epochs: 60
 seq_len: 200
 
-model_name: ConvBlock.pth # name of saved model, different from 'model'
+model_name: LSTMClassifier_.pth # name of saved model, different from 'model'
 save_every_n_epochs: 20
 save_path: saved_models
 load_model: false
@@ -27,7 +28,7 @@ load_model: false
 device: cuda:0 #TODO apply...
 seed: 0
 
-tasks: [15]
+tasks: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
 features:
   - Pressure
   - Angle

@@ -43,6 +43,7 @@ def run(args: DictConfig) -> None:
     SEQ_LEN = config["seq_len"]
     BATCH_SIZE = config["batch_size"]
     HIDDEN_DIM = config["hid_dim"]
+    P_DROP = config["dropout"]
     NUM_CLASSES = config["num_classes"]
     NUM_EPOCHS = config["epochs"]
     LEARNING_RATE = config["lr"]
@@ -88,7 +89,19 @@ def run(args: DictConfig) -> None:
 
     # Instantiate the model
     if MODEL in MODEL_CLASSES:
-        model = MODEL_CLASSES[MODEL](input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+        if MODEL == "ConvBlockClassifier":
+            model = MODEL_CLASSES[MODEL](
+                input_dim=len(feature_cols),
+                hidden_dim=HIDDEN_DIM,
+                num_classes=NUM_CLASSES,
+                p_drop=P_DROP #incl dropout
+            )
+        else:
+            model = MODEL_CLASSES[MODEL](
+                input_dim=len(feature_cols),
+                hidden_dim=HIDDEN_DIM,
+                num_classes=NUM_CLASSES
+            )
     else:
         raise ValueError(f"Unknown MODEL: {MODEL}")
 
