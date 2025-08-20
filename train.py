@@ -19,6 +19,7 @@ from models import LSTMAttentionClassifier
 from models import BiLSTMAttentionClassifier
 from models import TransformerClassifier
 from models import LSTMCNNClassifier
+from models import ConvBlockClassifier
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
@@ -36,11 +37,13 @@ def run(args: DictConfig) -> None:
     # --------------
 
     feature_cols = config["features"]
+    tasks = config["tasks"]
 
     # Hyperparameters
     SEQ_LEN = config["seq_len"]
     BATCH_SIZE = config["batch_size"]
     HIDDEN_DIM = config["hid_dim"]
+    P_DROP = config["dropout"]
     NUM_CLASSES = config["num_classes"]
     NUM_EPOCHS = config["epochs"]
     LEARNING_RATE = config["lr"]
@@ -52,6 +55,8 @@ def run(args: DictConfig) -> None:
     MODEL_NAME = config["model_name"]
     LOAD_MODEL = config["load_model"]
 
+    MODEL = config["model"]
+
     os.makedirs(SAVE_PATH, exist_ok=True)
 
     # Load data
@@ -60,7 +65,8 @@ def run(args: DictConfig) -> None:
         feature_cols=feature_cols,
         seq_len=SEQ_LEN,
         batch_size=BATCH_SIZE,
-        test_ratio=TEST_RATIO
+        test_ratio=TEST_RATIO,
+        tasks=tasks
     )
 
     print(f"Train samples: {len(train_loader.dataset)}")
@@ -71,12 +77,33 @@ def run(args: DictConfig) -> None:
     # --------------
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    #TODO set this via config
-    #model = LSTMClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
-    #model = LSTMAttentionClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
-    #model = BiLSTMAttentionClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
-    #model = TransformerClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
-    model = LSTMCNNClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+
+    MODEL_CLASSES = {
+        "LSTMClassifier": LSTMClassifier,
+        "LSTMAttentionClassifier": LSTMAttentionClassifier,
+        "BiLSTMAttentionClassifier": BiLSTMAttentionClassifier,
+        "TransformerClassifier": TransformerClassifier,
+        "LSTMCNNClassifier": LSTMCNNClassifier,
+        "ConvBlockClassifier": ConvBlockClassifier,
+    }
+
+    # Instantiate the model
+    if MODEL in MODEL_CLASSES:
+        if MODEL == "ConvBlockClassifier":
+            model = MODEL_CLASSES[MODEL](
+                input_dim=len(feature_cols),
+                hidden_dim=HIDDEN_DIM,
+                num_classes=NUM_CLASSES,
+                p_drop=P_DROP #incl dropout
+            )
+        else:
+            model = MODEL_CLASSES[MODEL](
+                input_dim=len(feature_cols),
+                hidden_dim=HIDDEN_DIM,
+                num_classes=NUM_CLASSES
+            )
+    else:
+        raise ValueError(f"Unknown MODEL: {MODEL}")
 
     model.to(device)
 
