@@ -136,13 +136,14 @@ def run(args: DictConfig) -> None:
             loss.backward()
             optimizer.step()
 
-            total_loss += loss.item()
+            total_loss += loss.item() * y.size(0) #
             preds = outputs.argmax(dim=1)
             correct += (preds == y).sum().item()
             total += y.size(0)
 
+        avg_loss = total_loss / total
         acc = correct / total
-        print(f"[Epoch {epoch+1}/{NUM_EPOCHS}] Train Loss: {total_loss:.4f} | Train Acc: {acc:.4f}")
+        print(f"[Epoch {epoch+1}/{NUM_EPOCHS}] Train Loss: {avg_loss:.4f} | Train Acc: {acc:.4f}")
 
         # Evaluate on test set
         model.eval()
@@ -169,7 +170,7 @@ def run(args: DictConfig) -> None:
             print(f"Model saved at epoch {epoch+1} to {model_path}")
 
         #tensorBoard logging
-        writer.add_scalar("Loss/train", total_loss / len(train_loader), epoch)
+        writer.add_scalar("Loss/train", avg_loss, epoch)
         writer.add_scalar("Accuracy/train", acc, epoch)
         if test_total > 0:
             test_loss = 0
@@ -178,8 +179,9 @@ def run(args: DictConfig) -> None:
                     x, y = x.to(device), y.to(device)
                     outputs = model(x)
                     loss = criterion(outputs, y)
-                    test_loss += loss.item()
-            writer.add_scalar("Loss/test", test_loss / len(test_loader), epoch)
+                    test_loss += loss.item() * y.size(0) #
+            avg_test_loss = test_loss / test_total
+            writer.add_scalar("Loss/test", avg_test_loss, epoch)
             writer.add_scalar("Accuracy/test", test_acc, epoch)
 
     writer.close()
