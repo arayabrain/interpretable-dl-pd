@@ -15,9 +15,14 @@ from models import (
     ConvBlockClassifier
 )
 
-#path to model to analyze res from
-model_path = '/home/ahadjiev/zebra-analysis/saved_models_old/ConvBlock_epoch20.pth'
-config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-08-12/17-37-54_ConvBlockputs/2025-08-12/17-37-54_ConvBlockputs/2025-08-12/17-37-54_ConvBlock/.hydra/config.yaml"
+# --- OPTIONS ---
+USE_ALL_SAMPLES = True   # True: use all samples; False: limit to N_SAMPLES
+N_SAMPLES = 20           # only used if USE_ALL_SAMPLES is False
+PLOT_EVERY_N = 100       # plot every N-th sample; use 1 or "all" to plot all
+
+# path to model to analyze res from
+model_path = '/home/ahadjiev/zebra-analysis/saved_models/ConvBlockClassifier_MLP_dropout4_droptask1114_epoch250.pth'
+config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114puts/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/.hydra/config.yaml"
 
 path_res = "IG_plots"
 os.makedirs(path_res, exist_ok=True)
@@ -37,7 +42,7 @@ MODEL_TYPE = config.get("model_type", "lstmcnn")
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-model = ConvBlockClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES) #EDIT
+model = ConvBlockClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
 model.load_state_dict(torch.load(model_path, map_location=device))
 model.to(device)
 model.eval()
@@ -50,6 +55,14 @@ _, test_loader = get_dataloaders(
     test_ratio=TEST_RATIO
 )
 
+class_map = {0: "CTL", 1: "PD"}
+
+#prevent bug with long feat names
+def truncate_name(name, maxlen=10):
+    return name if len(name) <= maxlen else name[:maxlen] + "..."
+
+short_feature_cols = [truncate_name(f) for f in feature_cols]
+
 # attribution - how much did the feature contribute to the result?
 def compute_attributions(model, input_tensor, target_class):
     baseline = torch.zeros_like(input_tensor)
@@ -57,65 +70,135 @@ def compute_attributions(model, input_tensor, target_class):
         return model(x)[:, target_class]
     ig = IntegratedGradients(forward_func)
     attributions, delta = ig.attribute(input_tensor, baselines=baseline, return_convergence_delta=True)
-    # shape seq, features
-    return attributions.squeeze(0).detach().cpu()
+    return attributions.squeeze(0).detach().cpu()  # shape seq, features
 
-# first n sampkes
-N_SAMPLES = 500
 sample_idx = 0
 all_sample_avg_ig = []
+classwise_igs = {0: [], 1: []}
 
 with torch.no_grad():
     for x_batch, y_batch in test_loader:
-        x_batch, y_batch = x_batch.to(device), y_batch.to(device) #input, label
+        x_batch, y_batch = x_batch.to(device), y_batch.to(device)
+        outputs = model(x_batch)
+        preds = torch.argmax(outputs, dim=1)
+
         for i in range(x_batch.size(0)):
-            if sample_idx >= N_SAMPLES:
+
+            if not USE_ALL_SAMPLES and sample_idx >= N_SAMPLES:
                 break
-            input_tensor = x_batch[i].unsqueeze(0)
+
             label = y_batch[i].item()
-            attr = compute_attributions(model, input_tensor, label)  #seqlen, features
+            pred = preds[i].item()
+            input_tensor = x_batch[i].unsqueeze(0)
+            attr = compute_attributions(model, input_tensor, label)
 
-            #sequence plot
-            plt.figure(figsize=(16, 6))
-            for f_idx, f_name in enumerate(feature_cols):
-                plt.plot(range(SEQ_LEN), attr[:, f_idx].numpy(), label=f_name)
-            plt.xlabel("Sequence Step", fontsize=12)
-            plt.ylabel("Attribution", fontsize=12)
-            plt.title(f"Integrated Gradients - Sample {sample_idx} (Class {label})", fontsize=14)
-            plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=9)
-            plt.grid(alpha=0.6)
-            plt.tight_layout()
-            plt.savefig(f"{path_res}/IG_sample_{sample_idx}.png", dpi=300)
-            plt.close()
+            correct = (pred == label)
+            status = "correct" if correct else "incorrect"
 
-            #average IG per feature (sample)
-            avg_attr_per_feature = attr.sum(dim=0).numpy()
-            all_sample_avg_ig.append(avg_attr_per_feature)
+            # decide if we should plot this sample (for runs with too many samples skip some!!)
+            do_plot = False
+            if PLOT_EVERY_N == "all" or PLOT_EVERY_N == 1:
+                do_plot = True
+            elif sample_idx % PLOT_EVERY_N == 0:
+                do_plot = True
 
-            plt.figure(figsize=(12, 5))
-            plt.bar(feature_cols, avg_attr_per_feature)
-            plt.xlabel("Feature", fontsize=12)
-            plt.ylabel("Average Attribution", fontsize=12)
-            plt.title(f"Average IG per Feature - Sample {sample_idx} (Class {label})", fontsize=14)
-            plt.xticks(rotation=45)
-            plt.tight_layout()
-            plt.savefig(f"{path_res}/IG_avg_per_feature_sample_{sample_idx}.png", dpi=300)
-            plt.close()
+            if do_plot:
+                # "interleaved" stacked subplots (divide features into 4 for visual ease)
+                num_features = len(feature_cols)
+                num_groups = 4
+                features_per_group = int(np.ceil(num_features / num_groups))
+
+                fig, axes = plt.subplots(num_groups * 2, 1, figsize=(16, 4 * num_groups), sharex=True)
+
+                for g in range(num_groups):
+                    start = g * features_per_group
+                    end = min((g + 1) * features_per_group, num_features)
+                    group_features = feature_cols[start:end]
+
+                    # subplot indices interleaved input + IG
+                    ax_input = axes[2 * g]
+                    ax_ig = axes[2 * g + 1]
+
+                    # input values
+                    for f_idx, f_name in enumerate(group_features, start=start):
+                        ax_input.plot(range(SEQ_LEN), input_tensor[0, :, f_idx].cpu().numpy(), label=f_name)
+                    ax_input.set_ylabel("Input Value", fontsize=10)
+                    ax_input.set_title(f"Input Features {start}-{end-1} - Sample {sample_idx}", fontsize=12)
+                    ax_input.grid(alpha=0.6)
+                    ax_input.legend(bbox_to_anchor=(1.05, 1), loc="upper left", fontsize=8)
+
+                    # IG attributions
+                    for f_idx, f_name in enumerate(group_features, start=start):
+                        ax_ig.plot(range(SEQ_LEN), attr[:, f_idx].numpy(), label=f_name)
+                    ax_ig.set_ylabel("Attribution", fontsize=10)
+                    ax_ig.set_title(
+                        f"{status.capitalize()} IG Features {start}-{end-1} - Sample {sample_idx} "
+                        f"(True {class_map[label]}, Pred {class_map[pred]})",
+                        fontsize=12,
+                    )
+                    ax_ig.grid(alpha=0.6)
+                    ax_ig.legend(bbox_to_anchor=(1.05, 1), loc="upper left", fontsize=8)
+
+                axes[-1].set_xlabel("Sequence Step", fontsize=12)
+                plt.tight_layout()
+                plt.savefig(f"{path_res}/{status}_IG_{class_map[label]}_sample_{sample_idx}.png", dpi=300)
+                plt.close()
+
+                # average IG per feature (sample)
+                plt.figure(figsize=(12, 5))
+                plt.bar(short_feature_cols, attr.sum(dim=0).numpy())
+                plt.xlabel("Feature", fontsize=12)
+                plt.ylabel("Average Attribution", fontsize=12)
+                plt.title(
+                    f"{status.capitalize()} Average IG per Feature - Sample {sample_idx} "
+                    f"(True {class_map[label]}, Pred {class_map[pred]})",
+                    fontsize=14,
+                )
+                plt.xticks(rotation=45)
+                plt.tight_layout()
+                plt.savefig(f"{path_res}/{status}_IG_{class_map[label]}_avg_per_feature_sample_{sample_idx}.png", dpi=300)
+                plt.close()
+
+            # accumulate for averages (all samples, independent of plotting)
+            if correct:
+                all_sample_avg_ig.append(attr.sum(dim=0).numpy())
+                classwise_igs[label].append(attr.sum(dim=0).numpy())
 
             sample_idx += 1
-        if sample_idx >= N_SAMPLES:
+
+        if not USE_ALL_SAMPLES and sample_idx >= N_SAMPLES:
             break
 
-#average IG per feature across all samples
+# average IG per feature across all correct samples
 all_avg_attr = np.mean(np.stack(all_sample_avg_ig), axis=0)
 plt.figure(figsize=(12, 5))
-plt.bar(feature_cols, all_avg_attr)
+plt.bar(short_feature_cols, all_avg_attr)
 plt.xlabel("Feature", fontsize=12)
 plt.ylabel("Average Attribution", fontsize=12)
-plt.title(f"Average IG per Feature Across {N_SAMPLES} Samples", fontsize=14)
+plt.title(
+    f"Average IG per Feature Across {len(all_sample_avg_ig)} Correct Samples",
+    fontsize=14,
+)
 plt.xticks(rotation=45)
 plt.tight_layout()
-plt.savefig(f"{path_res}/IG_avg_per_feature_all_{N_SAMPLES}_samples.png", dpi=300)
+plt.savefig(f"{path_res}/IG_avg_per_feature_all_{len(all_sample_avg_ig)}_correct_samples.png", dpi=300)
 plt.close()
 
-print(f"Plotted {sample_idx} samples with averaged IG per feature saved.")
+# per-class averages
+for cls in [0, 1]:
+    if len(classwise_igs[cls]) > 0:
+        avg_attr_cls = np.mean(np.stack(classwise_igs[cls]), axis=0)
+        plt.figure(figsize=(12, 5))
+        plt.bar(short_feature_cols, avg_attr_cls)
+        plt.xlabel("Feature", fontsize=12)
+        plt.ylabel("Average Attribution", fontsize=12)
+        plt.title(
+            f"Average IG per Feature Across {len(classwise_igs[cls])} Correct Samples ({class_map[cls]})",
+            fontsize=14,
+        )
+        plt.xticks(rotation=45)
+        plt.tight_layout()
+        plt.savefig(f"{path_res}/IG_avg_per_feature_{class_map[cls]}_{len(classwise_igs[cls])}_correct_samples.png", dpi=300)
+        plt.close()
+
+print(f"Plotted {sample_idx} samples ({len(all_sample_avg_ig)} correct) with averaged IG per feature saved.")
