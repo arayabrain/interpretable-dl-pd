@@ -51,7 +51,7 @@ class ZebraWritingDataset (Dataset):
             else:
                 x = x[start_idx:start_idx + self.seq_len]
 
-        return torch.tensor(x, dtype=torch.float32), torch.tensor(label, dtype=torch.long)
+        return torch.tensor(x, dtype=torch.float32), torch.tensor(label, dtype=torch.long), os.path.basename(path)
 
 def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_ratio=0.2, seed=42, tasks=None):
     label_map = {"CTL": 0, "PD": 1}
@@ -76,6 +76,13 @@ def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_rati
     test_files = file_label_pairs[:test_size]
     train_files = file_label_pairs[test_size:]
 
+    #TODO: temporary for debugging
+    df_debug = pd.DataFrame({
+        "train_files": [f for f, _ in train_files] + [""] * (len(test_files) - len(train_files)) if len(train_files) < len(test_files) else [f for f, _ in train_files],
+        "test_files":  [f for f, _ in test_files]  + [""] * (len(train_files) - len(test_files)) if len(test_files) < len(train_files) else [f for f, _ in test_files],
+    })
+    df_debug.to_csv("train_test_split_debug.csv", index=False)
+
     # sequencingn after split
     def expand_sequences(file_list):
         sequences = []
@@ -97,7 +104,7 @@ def split_dataset(root_dir, feature_cols, seq_len=200, normalize=True, test_rati
     scaler = None
     if normalize:
         all_train_data = []
-        for path, *_ in train_samples:
+        for path, _ in train_files:
             df = pd.read_csv(path)
             x = df[feature_cols].values
             all_train_data.append(x)

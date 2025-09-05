@@ -128,7 +128,7 @@ def run(args: DictConfig) -> None:
         correct = 0
         total = 0
 
-        for x, y in train_loader:
+        for x, y, _ in train_loader:
             x, y = x.to(device), y.to(device)
             optimizer.zero_grad()
             outputs = model(x)
@@ -150,7 +150,7 @@ def run(args: DictConfig) -> None:
         test_correct = 0
         test_total = 0
         with torch.no_grad():
-            for x, y in test_loader:
+            for x, y, _ in test_loader:
                 x, y = x.to(device), y.to(device)
                 outputs = model(x)
                 preds = outputs.argmax(dim=1)
@@ -175,7 +175,7 @@ def run(args: DictConfig) -> None:
         if test_total > 0:
             test_loss = 0
             with torch.no_grad():
-                for x, y in test_loader:
+                for x, y, _ in test_loader:
                     x, y = x.to(device), y.to(device)
                     outputs = model(x)
                     loss = criterion(outputs, y)

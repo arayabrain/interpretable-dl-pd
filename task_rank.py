@@ -51,15 +51,16 @@ for sample in test_dataset.samples:
 def get_task_subset(dataset, task_ids, task_id):
     indices = [i for i, t in enumerate(task_ids) if t == task_id]
     if not indices:
-        return None
-    return DataLoader(Subset(dataset, indices), batch_size=BATCH_SIZE, shuffle=False)
+        return None, []
+    return DataLoader(Subset(dataset, indices), batch_size=BATCH_SIZE, shuffle=False),[dataset.samples[i][0] for i in indices]
 
 tasks = list(range(1,16))
 results = []
+files_per_task = []
 
 for task_id in tasks:
     print(f"Evaluating task {task_id}...")
-    task_loader = get_task_subset(test_dataset, task_ids, task_id)
+    task_loader, task_files = get_task_subset(test_dataset, task_ids, task_id)
     if task_loader is None:
         print(f"No test data for task {task_id}")
         results.append({"task": task_id, "accuracy": "no test data"})
@@ -68,7 +69,7 @@ for task_id in tasks:
     correct = 0
     total = 0
     with torch.no_grad():
-        for x_batch, y_batch in task_loader:
+        for x_batch, y_batch, _ in task_loader:
             x_batch = x_batch.to(device).float()
             y_batch = y_batch.to(device).long()
             outputs = model(x_batch)
@@ -79,11 +80,18 @@ for task_id in tasks:
     accuracy = correct / total if total > 0 else 0
     print(f"Task {task_id} accuracy: {accuracy:.4f}")
     results.append({"task": task_id, "accuracy": accuracy})
+    files_per_task.extend([{"task": task_id, "file": f} for f in task_files])
 
 # save csv
 df_results = pd.DataFrame(results)
 df_results.to_csv(results_csv, index=False)
 print(f"Saved results to {results_csv}")
+
+# save file list csv
+files_csv = "task_files.csv"
+df_files = pd.DataFrame(files_per_task)
+df_files.to_csv(files_csv, index=False)
+print(f"Saved evaluated file list to {files_csv}")
 
 # save plot
 
