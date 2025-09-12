@@ -8,9 +8,11 @@ from torch.utils.data import DataLoader, Subset
 from models import ConvBlockClassifier
 from dataloader import get_dataloaders, ZebraWritingDataset
 
-model_path = '/home/ahadjiev/zebra-analysis/saved_models/ConvBlockClassifier_epoch20.pth'
-config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-09-12/05-04-18_ConvBlockClassifierputs/2025-09-12/05-04-18_ConvBlockClassifier/2025-09-12/05-04-18_ConvBlockClassifier/.hydra/config.yaml"
-results_csv = "task_accuracies.csv"
+# set to model and corresponding config
+model_path = '/path/to/model.pth'
+config_path = '/path/to/config.yaml'
+# name of output file
+results_csv = 'task_accuracies.csv'
 
 with open(config_path, "r") as file:
     config = yaml.safe_load(file)
