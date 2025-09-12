@@ -8,8 +8,8 @@ from torch.utils.data import DataLoader, Subset
 from models import ConvBlockClassifier
 from dataloader import get_dataloaders, ZebraWritingDataset
 
-model_path = '/home/ahadjiev/zebra-analysis/saved_models/ConvBlockClassifier_MLP_dropout4_droptask1114_epoch250.pth'
-config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114puts/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/.hydra/config.yaml"
+model_path = '/home/ahadjiev/zebra-analysis/saved_models/ConvBlockClassifier_epoch20.pth'
+config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-09-12/05-04-18_ConvBlockClassifierputs/2025-09-12/05-04-18_ConvBlockClassifier/2025-09-12/05-04-18_ConvBlockClassifier/.hydra/config.yaml"
 results_csv = "task_accuracies.csv"
 
 with open(config_path, "r") as file:
