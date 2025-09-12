@@ -1,116 +1,66 @@
-import os
-import re
-import torch
-import yaml
-import pandas as pd
+import glob, os
+import csv
 import matplotlib.pyplot as plt
-from torch.utils.data import DataLoader, Subset
-from models import ConvBlockClassifier
-from dataloader import get_dataloaders, ZebraWritingDataset
+from tensorboard.backend.event_processing import event_accumulator
 
-model_path = '/home/ahadjiev/zebra-analysis/saved_models/ConvBlockClassifier_epoch20.pth'
-config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-09-12/05-04-18_ConvBlockClassifierputs/2025-09-12/05-04-18_ConvBlockClassifier/2025-09-12/05-04-18_ConvBlockClassifier/.hydra/config.yaml"
-results_csv = "task_accuracies.csv"
-
-with open(config_path, "r") as file:
-    config = yaml.safe_load(file)
-
-feature_cols = config["features"]
-SEQ_LEN = config["seq_len"]
-BATCH_SIZE = config["batch_size"]
-HIDDEN_DIM = config["hid_dim"]
-NUM_CLASSES = config["num_classes"]
-TEST_RATIO = config["test_ratio"]
-
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-model = ConvBlockClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
-model.load_state_dict(torch.load(model_path, map_location=device))
-model.to(device)
-model.eval()
-
-#full dataloader
-train_loader, test_loader = get_dataloaders(
-    root_dir="./data",
-    feature_cols=feature_cols,
-    seq_len=SEQ_LEN,
-    batch_size=BATCH_SIZE,
-    test_ratio=TEST_RATIO,
-    tasks=list(range(1,16))  #all tasks
-)
-
-# Attach task_id to each sample in test_dataset
-test_dataset = test_loader.dataset
-task_ids = []
-for sample in test_dataset.samples:
-    path = sample[0]
-    m = re.search(r"【task(\d+)】", os.path.basename(path))
-    task_ids.append(int(m.group(1)) if m else -1)
-
-#filter dataset by task
-def get_task_subset(dataset, task_ids, task_id):
-    indices = [i for i, t in enumerate(task_ids) if t == task_id]
-    if not indices:
-        return None, []
-    return DataLoader(Subset(dataset, indices), batch_size=BATCH_SIZE, shuffle=False),[dataset.samples[i][0] for i in indices]
-
-tasks = list(range(1,16))
+base_dir = "outputs_tasks" #path to outputs of task separated training
 results = []
-files_per_task = []
 
-for task_id in tasks:
-    print(f"Evaluating task {task_id}...")
-    task_loader, task_files = get_task_subset(test_dataset, task_ids, task_id)
-    if task_loader is None:
-        print(f"No test data for task {task_id}")
-        results.append({"task": task_id, "accuracy": "no test data"})
+#for each run file (task)
+for path in glob.glob(os.path.join(base_dir, "*", "**", "events.out.tfevents.*"), recursive=True):
+    #name of train run
+    run_name = os.path.basename(os.path.normpath(path.split(os.sep)[1]))
+    run_name = path.split(os.sep)[1] 
+    
+    #load ev file
+    ea = event_accumulator.EventAccumulator(path)
+    try:
+        ea.Reload()
+    except Exception as e:
+        print(f"Skipping {path}: {e}")
         continue
+    
+    # only test accuracy tags
+    test_tags = [t for t in ea.Tags()["scalars"] if "test" in t.lower() and "acc" in t.lower()]
+    if not test_tags:
+        print(f"No test accuracy tag found in {run_name}")
+        continue
+    
+    tag = test_tags[0]
+    values = ea.Scalars(tag)
+    best_acc = max([x.value for x in values])
+    results.append((run_name, tag, best_acc))
 
-    correct = 0
-    total = 0
-    with torch.no_grad():
-        for x_batch, y_batch, _ in task_loader:
-            x_batch = x_batch.to(device).float()
-            y_batch = y_batch.to(device).long()
-            outputs = model(x_batch)
-            _, preds = torch.max(outputs, dim=1)
-            correct += (preds == y_batch).sum().item()
-            total += y_batch.size(0)
+#rank
+results.sort(key=lambda x: x[2], reverse=True)
 
-    accuracy = correct / total if total > 0 else 0
-    print(f"Task {task_id} accuracy: {accuracy:.4f}")
-    results.append({"task": task_id, "accuracy": accuracy})
-    files_per_task.extend([{"task": task_id, "file": f} for f in task_files])
+for rank, (name, tag, acc) in enumerate(results, 1):
+    print(f"{rank:3d}. {name} [{tag}] -> {acc:.4f}")
 
-# save csv
-df_results = pd.DataFrame(results)
-df_results.to_csv(results_csv, index=False)
-print(f"Saved results to {results_csv}")
+# Save csv
+csv_filename = "tasks_ranked.csv"
+with open(csv_filename, 'w', newline='') as csvfile:
+    writer = csv.writer(csvfile)
+    writer.writerow(['Rank', 'Run Name', 'Tag', 'Best Test Accuracy'])
+    for rank, (name, tag, acc) in enumerate(results, 1):
+        writer.writerow([rank, name, tag, acc])
+print(f"\nsaved to {csv_filename}")
 
-# save file list csv
-files_csv = "task_files.csv"
-df_files = pd.DataFrame(files_per_task)
-df_files.to_csv(files_csv, index=False)
-print(f"Saved evaluated file list to {files_csv}")
-
-# save plot
-
-df_plot = df_results.dropna()  #drop tasks with no test data?
-df_plot = df_plot.sort_values("accuracy", ascending=False)
-
-plt.figure(figsize=(10, 6))
-bars = plt.bar(df_plot["task"].astype(str), df_plot["accuracy"])
-plt.ylabel("Accuracy")
-plt.xlabel("Task")
-plt.title("Task Accuracies (Ranked High → Low)")
-plt.xticks(rotation=45, ha="right")
-
-#annotate bars
-for bar in bars:
-    h = bar.get_height()
-    plt.text(bar.get_x() + bar.get_width()/2, h + 0.01, f"{h:.2f}", ha="center", va="bottom")
-
-plt.tight_layout()
-plt.savefig("task_accuracies_plot.png", dpi=300)
-plt.close()
-print("Saved plot to task_accuracies_plot.png")
+# Plot results
+if results:
+    plt.figure(figsize=(12, 6))
+    names = [name for name, _, _ in results]
+    accs = [acc for _, _, acc in results]
+    
+    plt.bar(range(len(names)), accs)
+    plt.xlabel('Tasks (ranked by acc)')
+    plt.ylabel('Best Test Accuracy')
+    plt.title('TensorBoard Results: Best Test Accuracy by Run')
+    plt.xticks(range(len(names)), names, rotation=45, ha='right')
+    plt.tight_layout()
+    
+    plot_filename = "tasks_ranked.png"
+    plt.savefig(plot_filename, dpi=150, bbox_inches='tight')
+    print(f"saved to {plot_filename}")
+else:
+    print("no results to plot")
