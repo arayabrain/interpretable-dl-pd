@@ -15,17 +15,26 @@ from models import (
     ConvBlockClassifier
 )
 
-# --- OPTIONS ---
-USE_ALL_SAMPLES = True   # True: use all samples; False: limit to N_SAMPLES
-N_SAMPLES = 20           # only used if USE_ALL_SAMPLES is False
-PLOT_EVERY_N = 100       # plot every N-th sample; use 1 or "all" to plot all
+USE_ALL_SAMPLES = False
+N_SAMPLES = 100 # only used if USE_ALL_SAMPLES is False
+PLOT_EVERY_N = 5 # plot every N-th sample; use 1 or "all" to plot all
 
 # path to model to analyze res from
 model_path = '/home/ahadjiev/zebra-analysis/saved_models/ConvBlockClassifier_MLP_dropout4_droptask1114_epoch250.pth'
 config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114puts/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/.hydra/config.yaml"
 
+#org plots
 path_res = "IG_plots"
-os.makedirs(path_res, exist_ok=True)
+paths = {
+    "with_labels_correct": os.path.join(path_res, "per_sample_with_labels_correct"),
+    "with_labels_incorrect": os.path.join(path_res, "per_sample_with_labels_incorrect"),
+    "averaged_correct": os.path.join(path_res, "per_sample_averaged_correct"),
+    "averaged_incorrect": os.path.join(path_res, "per_sample_averaged_incorrect"),
+    "overall": os.path.join(path_res, "overall_averaged"),
+}
+
+for p in paths.values():
+    os.makedirs(p, exist_ok=True)
 
 with open(config_path, "r") as file:
     config = yaml.safe_load(file)
@@ -77,7 +86,7 @@ all_sample_avg_ig = []
 classwise_igs = {0: [], 1: []}
 
 with torch.no_grad():
-    for x_batch, y_batch in test_loader:
+    for x_batch, y_batch, file_batch in test_loader:
         x_batch, y_batch = x_batch.to(device), y_batch.to(device)
         outputs = model(x_batch)
         preds = torch.argmax(outputs, dim=1)
@@ -94,6 +103,8 @@ with torch.no_grad():
 
             correct = (pred == label)
             status = "correct" if correct else "incorrect"
+
+            filename = file_batch[i]
 
             # decide if we should plot this sample (for runs with too many samples skip some!!)
             do_plot = False
@@ -123,7 +134,7 @@ with torch.no_grad():
                     for f_idx, f_name in enumerate(group_features, start=start):
                         ax_input.plot(range(SEQ_LEN), input_tensor[0, :, f_idx].cpu().numpy(), label=f_name)
                     ax_input.set_ylabel("Input Value", fontsize=10)
-                    ax_input.set_title(f"Input Features {start}-{end-1} - Sample {sample_idx}", fontsize=12)
+                    ax_input.set_title(f"Input Features {start}-{end-1} - Sample {sample_idx} ({filename})", fontsize=12)
                     ax_input.grid(alpha=0.6)
                     ax_input.legend(bbox_to_anchor=(1.05, 1), loc="upper left", fontsize=8)
 
@@ -133,7 +144,7 @@ with torch.no_grad():
                     ax_ig.set_ylabel("Attribution", fontsize=10)
                     ax_ig.set_title(
                         f"{status.capitalize()} IG Features {start}-{end-1} - Sample {sample_idx} "
-                        f"(True {class_map[label]}, Pred {class_map[pred]})",
+                        f"(True {class_map[label]}, Pred {class_map[pred]}) ({filename})",
                         fontsize=12,
                     )
                     ax_ig.grid(alpha=0.6)
@@ -141,22 +152,27 @@ with torch.no_grad():
 
                 axes[-1].set_xlabel("Sequence Step", fontsize=12)
                 plt.tight_layout()
-                plt.savefig(f"{path_res}/{status}_IG_{class_map[label]}_sample_{sample_idx}.png", dpi=300)
+                save_dir_full = paths[f"with_labels_{status}"]
+                plt.savefig(os.path.join(save_dir_full, f"per_sample_with_labels_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
                 plt.close()
 
                 # average IG per feature (sample)
+                avg_attr = attr.sum(dim=0).numpy()
+                std_attr = attr.std(dim=0).numpy()
+
                 plt.figure(figsize=(12, 5))
-                plt.bar(short_feature_cols, attr.sum(dim=0).numpy())
+                plt.bar(short_feature_cols, avg_attr, yerr=std_attr, capsize=5)
                 plt.xlabel("Feature", fontsize=12)
                 plt.ylabel("Average Attribution", fontsize=12)
                 plt.title(
                     f"{status.capitalize()} Average IG per Feature - Sample {sample_idx} "
-                    f"(True {class_map[label]}, Pred {class_map[pred]})",
+                    f"(True {class_map[label]}, Pred {class_map[pred]}) ({filename})",
                     fontsize=14,
                 )
                 plt.xticks(rotation=45)
                 plt.tight_layout()
-                plt.savefig(f"{path_res}/{status}_IG_{class_map[label]}_avg_per_feature_sample_{sample_idx}.png", dpi=300)
+                save_dir_avg = paths[f"averaged_{status}"]
+                plt.savefig(os.path.join(save_dir_avg, f"per_sample_averaged_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
                 plt.close()
 
             # accumulate for averages (all samples, independent of plotting)
@@ -169,10 +185,13 @@ with torch.no_grad():
         if not USE_ALL_SAMPLES and sample_idx >= N_SAMPLES:
             break
 
-# average IG per feature across all correct samples
-all_avg_attr = np.mean(np.stack(all_sample_avg_ig), axis=0)
+# average IG per feature across all correct samples (with std)
+all_attrs = np.stack(all_sample_avg_ig)
+all_avg_attr = np.mean(all_attrs, axis=0)
+all_std_attr = np.std(all_attrs, axis=0)
+
 plt.figure(figsize=(12, 5))
-plt.bar(short_feature_cols, all_avg_attr)
+plt.bar(short_feature_cols, all_avg_attr, yerr=all_std_attr, capsize=5)
 plt.xlabel("Feature", fontsize=12)
 plt.ylabel("Average Attribution", fontsize=12)
 plt.title(
@@ -181,15 +200,18 @@ plt.title(
 )
 plt.xticks(rotation=45)
 plt.tight_layout()
-plt.savefig(f"{path_res}/IG_avg_per_feature_all_{len(all_sample_avg_ig)}_correct_samples.png", dpi=300)
+plt.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_all_{len(all_sample_avg_ig)}.jpg"), dpi=300)
 plt.close()
 
 # per-class averages
 for cls in [0, 1]:
     if len(classwise_igs[cls]) > 0:
-        avg_attr_cls = np.mean(np.stack(classwise_igs[cls]), axis=0)
+        attrs_cls = np.stack(classwise_igs[cls])
+        avg_attr_cls = np.mean(attrs_cls, axis=0)
+        std_attr_cls = np.std(attrs_cls, axis=0)
+
         plt.figure(figsize=(12, 5))
-        plt.bar(short_feature_cols, avg_attr_cls)
+        plt.bar(short_feature_cols, avg_attr_cls, yerr=std_attr_cls, capsize=5)
         plt.xlabel("Feature", fontsize=12)
         plt.ylabel("Average Attribution", fontsize=12)
         plt.title(
@@ -198,7 +220,7 @@ for cls in [0, 1]:
         )
         plt.xticks(rotation=45)
         plt.tight_layout()
-        plt.savefig(f"{path_res}/IG_avg_per_feature_{class_map[cls]}_{len(classwise_igs[cls])}_correct_samples.png", dpi=300)
+        plt.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_{class_map[cls]}_{len(classwise_igs[cls])}.jpg"), dpi=300)
         plt.close()
 
 print(f"Plotted {sample_idx} samples ({len(all_sample_avg_ig)} correct) with averaged IG per feature saved.")
