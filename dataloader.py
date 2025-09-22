@@ -43,7 +43,11 @@ class ZebraWritingDataset(Dataset):
         if self.normalize and self.scaler is not None:
             x = self.scaler.transform(x)
         x = x[start_idx:end_idx]
-        return torch.tensor(x, dtype=torch.float32), torch.tensor(label, dtype=torch.long)
+        return (
+            torch.tensor(x, dtype=torch.float32),
+            torch.tensor(label, dtype=torch.long),
+            os.path.basename(path),
+        )
 
 def get_chunks_indices(pressure, num_chunks):
     zero_mask = (pressure == 0)
@@ -149,10 +153,10 @@ def split_dataset_by_chunks(root_dir, feature_cols, normalize=True, test_ratio=0
     return train_dataset, test_dataset
 
 def collate_fn(batch):
-    sequences, labels = zip(*batch)
+    sequences, labels, file_names = zip(*batch)
     sequences_padded = pad_sequence(sequences, batch_first=True, padding_value=0.0)
     labels = torch.tensor(labels, dtype=torch.long)
-    return sequences_padded, labels
+    return sequences_padded, labels, file_names
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2):
     train_dataset, test_dataset = split_dataset_by_chunks(
