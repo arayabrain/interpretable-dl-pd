@@ -38,6 +38,7 @@ def run(args: DictConfig) -> None:
 
     feature_cols = config["features"]
     tasks = config["tasks"]
+    version = config["version"]
 
     # Hyperparameters
     SEQ_LEN = config["seq_len"]
@@ -52,7 +53,7 @@ def run(args: DictConfig) -> None:
 
     # Save/Load
     SAVE_PATH = config["save_path"]
-    MODEL_NAME = config["model_name"]
+    MODEL_NAME = config["train_name"]+".pth"
     LOAD_MODEL = config["load_model"]
 
     MODEL = config["model"]
@@ -63,10 +64,11 @@ def run(args: DictConfig) -> None:
     train_loader, test_loader = get_dataloaders(
         root_dir="./data",
         feature_cols=feature_cols,
-        seq_len=SEQ_LEN,
         batch_size=BATCH_SIZE,
         test_ratio=TEST_RATIO,
-        tasks=tasks
+        version=version,
+        min_len=5, # limit sequence size
+        max_len=800
     )
 
     print(f"Train samples: {len(train_loader.dataset)}")
