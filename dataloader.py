@@ -125,10 +125,12 @@ def get_chunks_indices(pressure, num_chunks):
     return split_points
 
 
-def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2,
+def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None):
     #v1: include zeros, v2: skip zeros, v3: task largest zero split
     assert version in (1, 2, 3), "version must be 1,2,3"
+    if tasks is not None:
+        tasks = set(int(t) for t in tasks)
 
     label_map = {"CTL": 0, "PD": 1}
     all_file_samples = []
@@ -145,6 +147,8 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
                 continue
             task = int(m.group(1))
             if task in SKIP_TASKS:
+                continue
+            if tasks is not None and task not in tasks:
                 continue
             all_file_samples.append((f, label_id, task))
 
@@ -210,10 +214,10 @@ def collate_fn(batch):
     labels = torch.tensor(labels, dtype=torch.long)
     return sequences_padded, labels
 
-def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2,
+def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
                                     version=1, min_len=None, max_len=None):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
-        root_dir, feature_cols, normalize, test_ratio=test_ratio,
+        root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
         version=version, min_len=min_len, max_len=max_len
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)

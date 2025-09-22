@@ -66,6 +66,7 @@ def run(args: DictConfig) -> None:
         feature_cols=feature_cols,
         batch_size=BATCH_SIZE,
         test_ratio=TEST_RATIO,
+        tasks=tasks,
         version=version,
         min_len=5, # limit sequence size
         max_len=800
@@ -92,9 +93,11 @@ def run(args: DictConfig) -> None:
     # Instantiate the model
     if MODEL in MODEL_CLASSES:
         if MODEL == "ConvBlockClassifier":
+            num_blocks = config["num_blocks"]
             model = MODEL_CLASSES[MODEL](
                 input_dim=len(feature_cols),
                 hidden_dim=HIDDEN_DIM,
+                num_blocks=num_blocks,
                 num_classes=NUM_CLASSES,
                 p_drop=P_DROP #incl dropout
             )

@@ -20,6 +20,8 @@ test_ratio: 0.15
 epochs: 200
 seq_len: 200
 
+num_blocks: 2 # for ConvBlockClassifier
+
 save_every_n_epochs: 50
 save_path: saved_models
 load_model: false
