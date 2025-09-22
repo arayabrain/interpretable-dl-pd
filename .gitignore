@@ -13,3 +13,4 @@ IG_plots*
 notebooks/*
 !notebooks/.gitkeep
 !notebooks/plt_datasets.ipynb
+!notebooks/eda.ipynb
