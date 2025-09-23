@@ -1,9 +1,12 @@
-import os
+import os, sys
 import torch
 import numpy as np
+from scipy import stats
 import matplotlib.pyplot as plt
 import yaml
-from captum.attr import IntegratedGradients
+from captum.attr import IntegratedGradients, NoiseTunnel
+from tqdm import tqdm
+from termcolor import cprint
 
 from dataloader import get_dataloaders
 from models import (
@@ -15,13 +18,15 @@ from models import (
     ConvBlockClassifier
 )
 
-USE_ALL_SAMPLES = False
+plt.rcParams["font.family"] = "Source Han Code JP"
+
+USE_ALL_SAMPLES = True # False
 N_SAMPLES = 100 # only used if USE_ALL_SAMPLES is False
 PLOT_EVERY_N = 5 # plot every N-th sample; use 1 or "all" to plot all
 
 # path to model to analyze res from
-model_path = '/home/ahadjiev/zebra-analysis/saved_models/ConvBlockClassifier_MLP_dropout4_droptask1114_epoch250.pth'
-config_path = "/home/ahadjiev/zebra-analysis/outputs/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114puts/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/2025-08-21/18-18-31_ConvBlockClassifier_MLP_dropout4_droptask1114/.hydra/config.yaml"
+model_path = 'saved_models/ConvBlockClassifier_MLP_dropout4_droptask1114_epoch250.pth'
+config_path = "outputs/config.yaml"
 
 #org plots
 path_res = "IG_plots"
@@ -59,7 +64,7 @@ model.eval()
 _, test_loader = get_dataloaders(
     root_dir="./data",
     feature_cols=feature_cols,
-    seq_len=SEQ_LEN,
+    # seq_len=SEQ_LEN,
     batch_size=BATCH_SIZE,
     test_ratio=TEST_RATIO
 )
@@ -74,19 +79,24 @@ short_feature_cols = [truncate_name(f) for f in feature_cols]
 
 # attribution - how much did the feature contribute to the result?
 def compute_attributions(model, input_tensor, target_class):
-    baseline = torch.zeros_like(input_tensor)
-    def forward_func(x):
-        return model(x)[:, target_class]
-    ig = IntegratedGradients(forward_func)
-    attributions, delta = ig.attribute(input_tensor, baselines=baseline, return_convergence_delta=True)
+    integrated_gradients = IntegratedGradients(model)
+    integrated_gradients_nt = NoiseTunnel(integrated_gradients)
+    attributions = integrated_gradients_nt.attribute(
+        input_tensor,
+        nt_samples=10,
+        nt_type="smoothgrad_sq",
+        target=target_class,
+        # n_steps=200,
+    )
     return attributions.squeeze(0).detach().cpu()  # shape seq, features
 
 sample_idx = 0
+all_sample_ig = []
 all_sample_avg_ig = []
 classwise_igs = {0: [], 1: []}
 
 with torch.no_grad():
-    for x_batch, y_batch, file_batch in test_loader:
+    for x_batch, y_batch, file_batch in tqdm(test_loader): # x_batch ( b, t, d=20 )
         x_batch, y_batch = x_batch.to(device), y_batch.to(device)
         outputs = model(x_batch)
         preds = torch.argmax(outputs, dim=1)
@@ -98,8 +108,13 @@ with torch.no_grad():
 
             label = y_batch[i].item()
             pred = preds[i].item()
-            input_tensor = x_batch[i].unsqueeze(0)
-            attr = compute_attributions(model, input_tensor, label)
+            input_tensor = x_batch[i].unsqueeze(0) # ( 1, t, d=20 )
+            attr = compute_attributions(model, input_tensor, pred) # ( t, d=20 )
+            
+            valid_steps = torch.logical_not(input_tensor[0, :, 0] == 0) # ( t, )
+
+            attr = attr[valid_steps.cpu()] # ( t_valid, d=20 )
+            input_tensor = input_tensor[:, valid_steps, :] # ( 1, t_valid, d=20 )
 
             correct = (pred == label)
             status = "correct" if correct else "incorrect"
@@ -132,7 +147,11 @@ with torch.no_grad():
 
                     # input values
                     for f_idx, f_name in enumerate(group_features, start=start):
-                        ax_input.plot(range(SEQ_LEN), input_tensor[0, :, f_idx].cpu().numpy(), label=f_name)
+                        ax_input.plot(
+                            range(input_tensor.shape[1]),
+                            input_tensor[0, :, f_idx].cpu().numpy(),
+                            label=f_name,
+                        )
                     ax_input.set_ylabel("Input Value", fontsize=10)
                     ax_input.set_title(f"Input Features {start}-{end-1} - Sample {sample_idx} ({filename})", fontsize=12)
                     ax_input.grid(alpha=0.6)
@@ -140,7 +159,9 @@ with torch.no_grad():
 
                     # IG attributions
                     for f_idx, f_name in enumerate(group_features, start=start):
-                        ax_ig.plot(range(SEQ_LEN), attr[:, f_idx].numpy(), label=f_name)
+                        ax_ig.plot(
+                            range(attr.shape[0]), attr[:, f_idx].numpy(), label=f_name
+                        )
                     ax_ig.set_ylabel("Attribution", fontsize=10)
                     ax_ig.set_title(
                         f"{status.capitalize()} IG Features {start}-{end-1} - Sample {sample_idx} "
@@ -157,8 +178,9 @@ with torch.no_grad():
                 plt.close()
 
                 # average IG per feature (sample)
-                avg_attr = attr.sum(dim=0).numpy()
+                avg_attr = attr.mean(dim=0).numpy()
                 std_attr = attr.std(dim=0).numpy()
+                # max_attr = attr.max(dim=0).values.numpy()
 
                 plt.figure(figsize=(12, 5))
                 plt.bar(short_feature_cols, avg_attr, yerr=std_attr, capsize=5)
@@ -177,8 +199,11 @@ with torch.no_grad():
 
             # accumulate for averages (all samples, independent of plotting)
             if correct:
-                all_sample_avg_ig.append(attr.sum(dim=0).numpy())
-                classwise_igs[label].append(attr.sum(dim=0).numpy())
+                all_sample_ig.append(attr.numpy())
+                # all_sample_avg_ig.append(attr.mean(dim=0).numpy())
+                # classwise_igs[label].append(attr.mean(dim=0).numpy())
+                all_sample_avg_ig.append(attr.max(dim=0).values.numpy())
+                classwise_igs[label].append(attr.max(dim=0).values.numpy())
 
             sample_idx += 1
 
@@ -186,12 +211,15 @@ with torch.no_grad():
             break
 
 # average IG per feature across all correct samples (with std)
-all_attrs = np.stack(all_sample_avg_ig)
+# all_attrs = np.stack(all_sample_avg_ig) # ( n_correct, d=20 )
+all_attrs = np.concatenate(all_sample_ig, axis=0) # ( total timesteps of correct samples, d=20 )
+cprint(f"all_attrs: {all_attrs.shape}", "yellow")
 all_avg_attr = np.mean(all_attrs, axis=0)
 all_std_attr = np.std(all_attrs, axis=0)
+all_sem_attr = stats.sem(all_attrs, axis=0)
 
 plt.figure(figsize=(12, 5))
-plt.bar(short_feature_cols, all_avg_attr, yerr=all_std_attr, capsize=5)
+plt.bar(short_feature_cols, all_avg_attr, yerr=all_sem_attr, capsize=5)
 plt.xlabel("Feature", fontsize=12)
 plt.ylabel("Average Attribution", fontsize=12)
 plt.title(
@@ -209,9 +237,10 @@ for cls in [0, 1]:
         attrs_cls = np.stack(classwise_igs[cls])
         avg_attr_cls = np.mean(attrs_cls, axis=0)
         std_attr_cls = np.std(attrs_cls, axis=0)
+        sem_attr_cls = stats.sem(attrs_cls, axis=0)
 
         plt.figure(figsize=(12, 5))
-        plt.bar(short_feature_cols, avg_attr_cls, yerr=std_attr_cls, capsize=5)
+        plt.bar(short_feature_cols, avg_attr_cls, yerr=sem_attr_cls, capsize=5)
         plt.xlabel("Feature", fontsize=12)
         plt.ylabel("Average Attribution", fontsize=12)
         plt.title(
