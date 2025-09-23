@@ -173,7 +173,7 @@ class ConvBlock(nn.Module):
         return self.dropout(X)
 
 class ConvBlockClassifier(nn.Module):
-    def __init__(self, input_dim, num_classes, hidden_dim=64, num_blocks=3, drop_mode="dropout", p_drop=0.1):
+    def __init__(self, input_dim, num_classes, hidden_dim=64, num_blocks=2, drop_mode="dropout", p_drop=0.1):
         super().__init__()
 
         self.blocks = nn.ModuleList([

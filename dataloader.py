@@ -8,11 +8,7 @@ import os
 import re
 from sklearn.preprocessing import StandardScaler
 
-# Tasks to number of 'chunks' - for example task6-9 is sentence of 17 chars.
-# Chunked via chunk-1 largest 0 pressure parts as split points
-
-# TODO load from config!
-
+# for version 3 - 'chars' in tasks
 TASK_CHUNKS = {
     1: 10,
     2: 10,
@@ -23,8 +19,9 @@ TASK_CHUNKS = {
     8: 17,
     9: 17
 }
+
 SKIP_TASKS = {3, 10, 11, 12, 13, 14, 15}
-MAX_ZERO_SEQ_LEN = 200 # for cutting long zero at end
+MAX_ZERO_SEQ_LEN = 200 # cut long pressure=0 at end of file
 
 class ZebraWritingDataset(Dataset):
     def __init__(self, samples, feature_cols, normalize=True, scaler=None):
@@ -49,7 +46,54 @@ class ZebraWritingDataset(Dataset):
             os.path.basename(path),
         )
 
+def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200):
+    # cut at pressure = 0, include zeros
+    chunks = []
+    i, n = 0, len(pressure)
+    while i < n and pressure[i] == 0:
+        i += 1
+    while i < n:
+        start = i
+        while i < n and pressure[i] != 0:
+            i += 1
+        while i < n and pressure[i] == 0:
+            i += 1
+        end = i
+
+        # if last chunk or end of file, trim long zero
+        if end == n:
+            zero_count = 0
+            for j in range(end-1, start-1, -1):
+                if pressure[j] == 0:
+                    zero_count += 1
+                else:
+                    break
+            if zero_count > max_zero_seq_len:
+                end -= (zero_count - max_zero_seq_len)
+
+        if min_len is None or (end - start) >= min_len:
+            chunks.append((start, end))
+    return chunks
+
+def find_chunks_v2(pressure, min_len=None):
+    # cut at pressure = 0, skip zeros
+    chunks = []
+    i, n = 0, len(pressure)
+    while i < n and pressure[i] == 0:
+        i += 1
+    while i < n:
+        start = i
+        while i < n and pressure[i] != 0:
+            i += 1
+        end = i
+        if min_len is None or (end - start) >= min_len:
+            chunks.append((start, end))
+        while i < n and pressure[i] == 0:
+            i += 1
+    return chunks
+
 def get_chunks_indices(pressure, num_chunks):
+    # cut by largest zero sequences, unique n per task (represents chars)
     zero_mask = (pressure == 0)
     zero_diff = np.diff(np.concatenate(([0], zero_mask.astype(int), [0])))
     starts = np.where(zero_diff == 1)[0]
@@ -69,7 +113,7 @@ def get_chunks_indices(pressure, num_chunks):
     split_points = sorted(ends[longest_idx])
     split_points = [0] + split_points + [len(pressure)]
 
-    # cut long zero at end of file
+    # cut long zero at end
     last_chunk_start = split_points[-2]
     last_chunk_end = split_points[-1]
     last_chunk_pressure = pressure[last_chunk_start:last_chunk_end]
@@ -85,12 +129,17 @@ def get_chunks_indices(pressure, num_chunks):
     return split_points
 
 
-def split_dataset_by_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2):
+def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
+                                  version=1, min_len=None, max_len=None):
+    #v1: include zeros, v2: skip zeros, v3: task largest zero split
+    assert version in (1, 2, 3), "version must be 1,2,3"
+    if tasks is not None:
+        tasks = set(int(t) for t in tasks)
+
     label_map = {"CTL": 0, "PD": 1}
     all_file_samples = []
-    all_samples = []
 
-    # collect files
+    # get files
     for label_name, label_id in label_map.items():
         label_dir = os.path.join(root_dir, label_name)
         if not os.path.isdir(label_dir):
@@ -103,35 +152,45 @@ def split_dataset_by_chunks(root_dir, feature_cols, normalize=True, test_ratio=0
             task = int(m.group(1))
             if task in SKIP_TASKS:
                 continue
+            if tasks is not None and task not in tasks:
+                continue
             all_file_samples.append((f, label_id, task))
 
-    #split files
+    # split, files level
     np.random.shuffle(all_file_samples)
     split_idx = int(len(all_file_samples) * (1 - test_ratio))
     train_files = all_file_samples[:split_idx]
     test_files = all_file_samples[split_idx:]
 
-    # DEBUG export file split CSV
-    export_path = os.path.join(root_dir, "debug_dataloader_splits.csv")
-    pd.DataFrame([
-        {"split": "train", "file": f, "label": lbl, "task": task}
-        for f, lbl, task in train_files
-    ] + [
-        {"split": "test", "file": f, "label": lbl, "task": task}
-        for f, lbl, task in test_files
-    ]).to_csv(export_path, index=False)
-
     def generate_chunk_samples(file_list):
         samples = []
         for f, label_id, task in file_list:
-            num_chunks = TASK_CHUNKS.get(task, 1)
             df = pd.read_csv(f)
-            if 'Pressure' not in df.columns:
+            if "Pressure" not in df.columns:
                 continue
-            pressure = df['Pressure'].values
-            split_points = get_chunks_indices(pressure, num_chunks)
-            for i in range(len(split_points)-1):
-                samples.append((f, label_id, split_points[i], split_points[i+1]))
+            pressure = df["Pressure"].values
+
+            if version == 1:
+                chunks = find_chunks_v1(pressure, min_len)
+            elif version == 2:
+                chunks = find_chunks_v2(pressure, min_len)
+            else:  # version 3
+                num_chunks = TASK_CHUNKS.get(task, 1)
+                split_points = get_chunks_indices(pressure, num_chunks)
+                chunks = [(split_points[i], split_points[i+1]) for i in range(len(split_points)-1)]
+
+            # apply max_len splitting
+            final_chunks = []
+            for s, e in chunks:
+                length = e - s
+                if max_len is not None and length > max_len:
+                    for i in range(s, e, max_len):
+                        sub_end = min(i+max_len, e)
+                        if min_len is None or (sub_end-i)>=min_len:
+                            final_chunks.append((i, sub_end))
+                else:
+                    final_chunks.append((s,e))
+            samples.extend([(f,label_id,s,e) for s,e in final_chunks])
         return samples
 
     train_samples = generate_chunk_samples(train_files)
@@ -139,14 +198,15 @@ def split_dataset_by_chunks(root_dir, feature_cols, normalize=True, test_ratio=0
 
     #fit scaler on train only
     scaler = None
-    if normalize:
+    if normalize and len(train_samples) > 0:
         all_train_data = []
         for path, _, start, end in train_samples:
             df = pd.read_csv(path)
             x = df[feature_cols].values[start:end]
             all_train_data.append(x)
-        all_train_data = np.vstack(all_train_data)
-        scaler = StandardScaler().fit(all_train_data)
+        if len(all_train_data) > 0:
+            all_train_data = np.vstack(all_train_data)
+            scaler = StandardScaler().fit(all_train_data)
 
     train_dataset = ZebraWritingDataset(train_samples, feature_cols, normalize, scaler)
     test_dataset = ZebraWritingDataset(test_samples, feature_cols, normalize, scaler)
@@ -158,9 +218,11 @@ def collate_fn(batch):
     labels = torch.tensor(labels, dtype=torch.long)
     return sequences_padded, labels, file_names
 
-def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2):
-    train_dataset, test_dataset = split_dataset_by_chunks(
-        root_dir, feature_cols, normalize, test_ratio=test_ratio
+def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
+                                    version=1, min_len=None, max_len=None):
+    train_dataset, test_dataset = split_dataset_all_zero_chunks(
+        root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
+        version=version, min_len=min_len, max_len=max_len
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
