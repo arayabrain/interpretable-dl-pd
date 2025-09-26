@@ -28,48 +28,42 @@ def run(args: DictConfig) -> None:
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    # load configs
-    with open("./configs/config.yaml", "r") as file:
-        config = yaml.safe_load(file)
-
     # --------------
     #  Dataloaders
     # --------------
 
-    feature_cols = config["features"]
-    tasks = config["tasks"]
-    version = config["version"]
+    feature_cols = args.features
+    tasks = args.tasks
+    version = args.version
 
     # Hyperparameters
-    SEQ_LEN = config["seq_len"]
-    BATCH_SIZE = config["batch_size"]
-    HIDDEN_DIM = config["hid_dim"]
-    P_DROP = config["dropout"]
-    NUM_CLASSES = config["num_classes"]
-    NUM_EPOCHS = config["epochs"]
-    LEARNING_RATE = config["lr"]
-    TEST_RATIO = config["test_ratio"]
-    SAVE_EVERY_N_EPOCHS = config["save_every_n_epochs"]
+    SEQ_LEN = args.seq_len
+    BATCH_SIZE = args.batch_size
+    HIDDEN_DIM = args.hid_dim
+    P_DROP = args.dropout
+    NUM_CLASSES = args.num_classes
+    NUM_EPOCHS = args.epochs
+    LEARNING_RATE = args.lr
+    TEST_RATIO = args.test_ratio
 
-    # Save/Load
-    SAVE_PATH = config["save_path"]
-    MODEL_NAME = config["train_name"]+".pth"
-    LOAD_MODEL = config["load_model"]
-
-    MODEL = config["model"]
+    SAVE_PATH = args.save_path
+    MODEL_NAME = args.train_name + ".pth"
+    LOAD_MODEL = args.load_model
+    MODEL = args.model
 
     os.makedirs(SAVE_PATH, exist_ok=True)
 
     # Load data
     train_loader, test_loader = get_dataloaders(
-        root_dir="./data",
+        root_dir=args.data_dir,
         feature_cols=feature_cols,
         batch_size=BATCH_SIZE,
         test_ratio=TEST_RATIO,
         tasks=tasks,
         version=version,
         min_len=5, # limit sequence size
-        max_len=800
+        max_len=None,
+        seq_len=SEQ_LEN
     )
 
     print(f"Train samples: {len(train_loader.dataset)}")
@@ -93,7 +87,7 @@ def run(args: DictConfig) -> None:
     # Instantiate the model
     if MODEL in MODEL_CLASSES:
         if MODEL == "ConvBlockClassifier":
-            num_blocks = config["num_blocks"]
+            num_blocks = args.num_blocks
             model = MODEL_CLASSES[MODEL](
                 input_dim=len(feature_cols),
                 hidden_dim=HIDDEN_DIM,
@@ -127,6 +121,9 @@ def run(args: DictConfig) -> None:
     log_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
     writer = SummaryWriter(log_dir=log_dir)
 
+    best_test_acc = 0.0
+    best_model_path = None
+
     for epoch in range(NUM_EPOCHS):
         model.train()
         total_loss = 0
@@ -153,25 +150,32 @@ def run(args: DictConfig) -> None:
         model.eval()
         test_correct = 0
         test_total = 0
+        test_loss = 0
         with torch.no_grad():
             for x, y in test_loader:
                 x, y = x.to(device), y.to(device)
                 outputs = model(x)
+                loss = criterion(outputs, y)
+                test_loss += loss.item()
                 preds = outputs.argmax(dim=1)
                 test_correct += (preds == y).sum().item()
                 test_total += y.size(0)
 
         if test_total == 0:
             print("Test set is empty, skipping evaluation.")
+            test_acc = 0.0
         else:
             test_acc = test_correct / test_total
             print(f"             → Test Accuracy: {test_acc:.4f}")
 
-        # Save model
-        if (epoch + 1) % SAVE_EVERY_N_EPOCHS == 0 or (epoch + 1) == NUM_EPOCHS:
-            model_path = os.path.join(SAVE_PATH, f"{MODEL_NAME.replace('.pth', '')}_epoch{epoch+1}.pth")
-            torch.save(model.state_dict(), model_path)
-            print(f"Model saved at epoch {epoch+1} to {model_path}")
+        # Save best model (replace old if surpassed)
+        if test_acc > best_test_acc:
+            best_test_acc = test_acc
+            if best_model_path and os.path.exists(best_model_path):
+                os.remove(best_model_path)
+            best_model_path = os.path.join(SAVE_PATH, f"{MODEL_NAME.replace('.pth','')}_epoch{epoch+1}_best.pth")
+            torch.save(model.state_dict(), best_model_path)
+            print(f"New best model saved: {best_model_path}")
 
         #tensorBoard logging
         writer.add_scalar("Loss/train", total_loss / len(train_loader), epoch)

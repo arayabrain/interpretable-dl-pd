@@ -8,6 +8,7 @@ import os
 import re
 from sklearn.preprocessing import StandardScaler
 
+
 # for version 3 - 'chars' in tasks
 TASK_CHUNKS = {
     1: 10,
@@ -20,7 +21,6 @@ TASK_CHUNKS = {
     9: 17
 }
 
-SKIP_TASKS = {3, 10, 11, 12, 13, 14, 15}
 MAX_ZERO_SEQ_LEN = 200 # cut long pressure=0 at end of file
 
 class ZebraWritingDataset(Dataset):
@@ -124,11 +124,29 @@ def get_chunks_indices(pressure, num_chunks):
 
     return split_points
 
+def compute_task_chunks(task, file_basename):
+    # for v3, return chunk count (# of chars)
+    if task not in (6,7,8,9):
+        return {1:10, 2:10, 4:4, 5:5}.get(task, 1)
+
+    m = re.match(r"(PD|CTL)(\d+)", file_basename)
+
+    if not m:
+        return 10  # default
+    file_num = int(m.group(2))
+
+    if 1 <= file_num <= 12:
+        return 17
+    else:
+        return 10
 
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
-                                  version=1, min_len=None, max_len=None):
-    #v1: include zeros, v2: skip zeros, v3: task largest zero split
-    assert version in (1, 2, 3), "version must be 1,2,3"
+                                  version=1, min_len=None, max_len=None, seq_len=200):
+    # v1: include zeros
+    # v2: skip zeros
+    # v3: task-specific largest zero split
+    # v4: fixed seqlen (200 default)
+    assert version in (1, 2, 3, 4), "version must be 1,2,3,4"
     if tasks is not None:
         tasks = set(int(t) for t in tasks)
 
@@ -146,8 +164,6 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             if not m:
                 continue
             task = int(m.group(1))
-            if task in SKIP_TASKS:
-                continue
             if tasks is not None and task not in tasks:
                 continue
             all_file_samples.append((f, label_id, task))
@@ -170,23 +186,32 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
                 chunks = find_chunks_v1(pressure, min_len)
             elif version == 2:
                 chunks = find_chunks_v2(pressure, min_len)
-            else:  # version 3
-                num_chunks = TASK_CHUNKS.get(task, 1)
+            elif version == 3:
+                num_chunks = compute_task_chunks(task, basename)
                 split_points = get_chunks_indices(pressure, num_chunks)
-                chunks = [(split_points[i], split_points[i+1]) for i in range(len(split_points)-1)]
+                chunks = [(split_points[i], split_points[i + 1]) for i in range(len(split_points) - 1)]
+            else:
+                x = df[feature_cols].values
+                if len(x) < seq_len:
+                    chunks = [(0, len(x))]
+                else:
+                    stride = seq_len // 2
+                    chunks = [(i, i + seq_len) for i in range(0, len(x) - seq_len + 1, stride)]
 
-            # apply max_len splitting
+            # apply max_len splitting (skip for v4
             final_chunks = []
             for s, e in chunks:
                 length = e - s
-                if max_len is not None and length > max_len:
+                if version != 4 and max_len is not None and length > max_len:
                     for i in range(s, e, max_len):
                         sub_end = min(i+max_len, e)
                         if min_len is None or (sub_end-i)>=min_len:
                             final_chunks.append((i, sub_end))
                 else:
-                    final_chunks.append((s,e))
-            samples.extend([(f,label_id,s,e) for s,e in final_chunks])
+                    if min_len is None or length >= min_len:
+                        final_chunks.append((s, e))
+
+            samples.extend([(f, label_id, s, e) for s, e in final_chunks])
         return samples
 
     train_samples = generate_chunk_samples(train_files)
@@ -215,10 +240,10 @@ def collate_fn(batch):
     return sequences_padded, labels
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                                    version=1, min_len=None, max_len=None):
+                    version=1, min_len=None, max_len=None, seq_len=200):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
-        version=version, min_len=min_len, max_len=max_len
+        version=version, min_len=min_len, max_len=max_len, seq_len=seq_len
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
