@@ -54,3 +54,24 @@ python train.py
 ```bash
 python -m tensorboard.main --logdir=outputs/
 ```
+
+### Create attribution (IG, Occlusion) plots
+
+- First, place the model weights (.pth) and corresponding config.yaml to somewhere, then edit `MODEL`, `model_path`, and `config_path` in `analyze_features.py` to point to the model you want to analyze.
+- Also edit the parameter `ATTRIBUTION` to switch between Integrated Gradients (IG) and Occlusion. Explanation for other parameters are in the code comments.
+
+- Then run:
+```bash
+python analyze_features.py
+```
+
+- Plots will be saved in `attribution_plots/IG/` or `attribution_plots/Occlusion/`.
+
+### Create task rank plot (slide 30 in the report)
+
+- Edit `model_path` and `config_path` in `task_rank.py` to point to the model you want to analyze.
+
+- Then run:
+```bash
+python task_rank.py
+```
