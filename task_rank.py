@@ -1,3 +1,4 @@
+# Usage: python task_rank.py
 import os
 import re
 import torch
@@ -31,7 +32,7 @@ model.load_state_dict(torch.load(model_path, map_location=device))
 model.to(device)
 model.eval()
 
-#full dataloader
+# full dataloader
 train_loader, test_loader = get_dataloaders(
     root_dir="./data",
     feature_cols=feature_cols,
@@ -49,14 +50,14 @@ for sample in test_dataset.samples:
     m = re.search(r"【task(\d+)】", os.path.basename(path))
     task_ids.append(int(m.group(1)) if m else -1)
 
-#filter dataset by task
+# filter dataset by task
 def get_task_subset(dataset, task_ids, task_id):
     indices = [i for i, t in enumerate(task_ids) if t == task_id]
     if not indices:
         return None, []
     return DataLoader(Subset(dataset, indices), batch_size=BATCH_SIZE, shuffle=False),[dataset.samples[i][0] for i in indices]
 
-tasks = list(range(1,16))
+tasks = list(range(1,16)) # list of tasks to be ranked
 results = []
 files_per_task = []
 
@@ -96,7 +97,6 @@ df_files.to_csv(files_csv, index=False)
 print(f"Saved evaluated file list to {files_csv}")
 
 # save plot
-
 df_plot = df_results.dropna()  #drop tasks with no test data?
 df_plot = df_plot.sort_values("accuracy", ascending=False)
 
