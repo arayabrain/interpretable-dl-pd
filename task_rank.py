@@ -3,15 +3,23 @@ import os
 import re
 import torch
 import yaml
+import math
 import pandas as pd
+import numpy as np
 import matplotlib.pyplot as plt
 from torch.utils.data import DataLoader, Subset
+from models import LSTMClassifier
+from models import LSTMAttentionClassifier
+from models import BiLSTMAttentionClassifier
+from models import TransformerClassifier
+from models import LSTMCNNClassifier
 from models import ConvBlockClassifier
 from dataloader import get_dataloaders, ZebraWritingDataset
+from dataloader import collate_fn
 
 # set to model and corresponding config
 model_path = '/path/to/model.pth'
-config_path = '/path/to/config.yaml'
+config_path = '/path/to/model/config.yaml'
 # name of output file
 results_csv = 'task_accuracies.csv'
 
@@ -24,10 +32,38 @@ BATCH_SIZE = config["batch_size"]
 HIDDEN_DIM = config["hid_dim"]
 NUM_CLASSES = config["num_classes"]
 TEST_RATIO = config["test_ratio"]
+MODEL = config["model"]
+MODEL_CLASSES = {
+        "LSTMClassifier": LSTMClassifier,
+        "LSTMAttentionClassifier": LSTMAttentionClassifier,
+        "BiLSTMAttentionClassifier": BiLSTMAttentionClassifier,
+        "TransformerClassifier": TransformerClassifier,
+        "LSTMCNNClassifier": LSTMCNNClassifier,
+        "ConvBlockClassifier": ConvBlockClassifier,
+    }
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+np.random.seed(config["seed"])
 
-model = ConvBlockClassifier(input_dim=len(feature_cols), hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES)
+# Instantiate the model
+if MODEL in MODEL_CLASSES:
+    if MODEL == "ConvBlockClassifier":
+        num_blocks = config["num_blocks"]
+        model = MODEL_CLASSES[MODEL](
+            input_dim=len(feature_cols),
+            hidden_dim=HIDDEN_DIM,
+            num_blocks=num_blocks,
+            num_classes=NUM_CLASSES,
+            p_drop=config["dropout"] #incl dropout
+        )
+    else:
+        model = MODEL_CLASSES[MODEL](
+            input_dim=len(feature_cols),
+            hidden_dim=HIDDEN_DIM,
+            num_classes=NUM_CLASSES
+        )
+else:
+    raise ValueError(f"Unknown MODEL: {MODEL}")
 model.load_state_dict(torch.load(model_path, map_location=device))
 model.to(device)
 model.eval()
@@ -39,7 +75,7 @@ train_loader, test_loader = get_dataloaders(
     seq_len=SEQ_LEN,
     batch_size=BATCH_SIZE,
     test_ratio=TEST_RATIO,
-    tasks=list(range(1,16))  #all tasks
+    tasks=config["tasks"]
 )
 
 # Attach task_id to each sample in test_dataset
@@ -55,7 +91,12 @@ def get_task_subset(dataset, task_ids, task_id):
     indices = [i for i, t in enumerate(task_ids) if t == task_id]
     if not indices:
         return None, []
-    return DataLoader(Subset(dataset, indices), batch_size=BATCH_SIZE, shuffle=False),[dataset.samples[i][0] for i in indices]
+    return DataLoader(
+        Subset(dataset, indices),
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        collate_fn=collate_fn
+    ), [dataset.samples[i][0] for i in indices]
 
 tasks = list(range(1,16)) # list of tasks to be ranked
 results = []
@@ -66,13 +107,13 @@ for task_id in tasks:
     task_loader, task_files = get_task_subset(test_dataset, task_ids, task_id)
     if task_loader is None:
         print(f"No test data for task {task_id}")
-        results.append({"task": task_id, "accuracy": "no test data"})
+        results.append({"task": task_id, "accuracy": np.nan})  # store as NaN instead of string
         continue
 
     correct = 0
     total = 0
     with torch.no_grad():
-        for x_batch, y_batch, _ in task_loader:
+        for x_batch, y_batch in task_loader:
             x_batch = x_batch.to(device).float()
             y_batch = y_batch.to(device).long()
             outputs = model(x_batch)
