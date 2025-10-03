@@ -24,7 +24,7 @@ import warnings
 warnings.filterwarnings("ignore")
 # plt.rcParams["font.family"] = "Source Han Code JP"
 
-ATTRIBUTION = "occ"
+ATTRIBUTION = "Occlusion" # IG / Occlusion
 
 USE_ALL_SAMPLES = True # False
 N_SAMPLES = 100 # only used if USE_ALL_SAMPLES is False
@@ -45,6 +45,10 @@ def attr_temporal_agg(attr: torch.Tensor): # attr: ( t, d=20 )
     else:
         raise ValueError("TEMPORAL_AGG must be mean or max")
     return agg_ig
+
+
+def path2task(path) -> int:
+    return int(path.split("【")[-1].split("】")[0].replace("task", ""))
 
 
 def find_zero_pad(pressure):
@@ -116,7 +120,7 @@ config_path = f"outputs/{MODEL}/config.yaml"
 
 
 #org plots
-path_res = f"attr_{ATTRIBUTION}_plots"
+path_res = f"attribution_plots/{ATTRIBUTION}"
 paths = {
     "with_labels_correct": os.path.join(path_res, "per_sample_with_labels_correct"),
     "with_labels_incorrect": os.path.join(path_res, "per_sample_with_labels_incorrect"),
@@ -172,7 +176,7 @@ short_feature_cols = [truncate_name(f) for f in feature_cols]
 
 # attribution - how much did the feature contribute to the result?
 def compute_attributions(model, input_tensor, target_class): # input_tensor: ( 1, t, d=20 )
-    if ATTRIBUTION == "ig":
+    if ATTRIBUTION == "IG":
         integrated_gradients = IntegratedGradients(model)
         integrated_gradients_nt = NoiseTunnel(integrated_gradients)
         attributions = integrated_gradients_nt.attribute(
@@ -182,7 +186,7 @@ def compute_attributions(model, input_tensor, target_class): # input_tensor: ( 1
             target=target_class,
             # n_steps=200,
         )
-    elif ATTRIBUTION == "occ":
+    elif ATTRIBUTION == "Occlusion":
         occlusion = Occlusion(model)
         attributions = occlusion.attribute(
             input_tensor,
@@ -202,6 +206,7 @@ split_igs = IGAccumulatorForSplitMountains(test_loader.dataset.scaler, short_fea
 
 sample_idx = 0
 all_sample_agg_ig = [] # temporally aggregated (mean or max) per sample
+all_task_ids = []
 classwise_igs = {0: [], 1: []}
 
 with torch.no_grad():
@@ -211,9 +216,10 @@ with torch.no_grad():
         preds = torch.argmax(outputs, dim=1)
 
         for i in range(x_batch.size(0)):
-
             if not USE_ALL_SAMPLES and sample_idx >= N_SAMPLES:
                 break
+            
+            filename = file_batch[i]
 
             label = y_batch[i].item()
             pred = preds[i].item()
@@ -238,8 +244,8 @@ with torch.no_grad():
                 classwise_igs[label].append(agg_ig)
                 
                 ri, mi, fa = split_igs.accumulate(attr, input_tensor.squeeze(0))
-
-            filename = file_batch[i]
+                
+                all_task_ids.append(path2task(filename))
 
             # decide if we should plot this sample (for runs with too many samples skip some!!)
             do_plot = False
@@ -368,6 +374,24 @@ for cls in [0, 1]:
         plt.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_{class_map[cls]}_{len(classwise_igs[cls])}.jpg"), dpi=300)
         plt.close()
         
+# features v tasks attribution matrix
+tasks = sorted(set(all_task_ids))
+cprint(f"Plotting feature vs task matrix for tasks {tasks}", "cyan")
+assert len(all_task_ids) == all_attrs.shape[0]
+all_task_ids = np.array(all_task_ids)
+taskwise_attrs = np.stack([all_attrs[all_task_ids == t].mean(axis=0) for t in tasks]) # ( n_tasks, d=20 )
+fig, ax = plt.subplots(figsize=(10, 6), tight_layout=True)
+im = ax.imshow(taskwise_attrs, aspect='auto', cmap='viridis')
+ax.set_xticks(np.arange(len(short_feature_cols)), labels=short_feature_cols, rotation=90)
+ax.set_yticks(np.arange(len(tasks)), labels=[f"task{t}" for t in tasks])
+ax.set_xlabel("Feature")
+ax.set_ylabel("Task")
+ax.set_title(f"Average {ATTRIBUTION} per Feature vs Task")
+cbar = ax.figure.colorbar(im, ax=ax)
+cbar.ax.set_ylabel("Attribution", rotation=-90, va="bottom")
+fig.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_feature_vs_task_matrix_{len(all_sample_agg_ig)}.jpg"), dpi=300)
+plt.close()
+
 split_igs.save_plots()
 
 print(f"Plotted {len(all_sample_agg_ig)} / {sample_idx} samples with averaged IG per feature saved.")
