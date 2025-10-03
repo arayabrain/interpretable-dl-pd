@@ -7,6 +7,7 @@ import glob
 import os
 import re
 from sklearn.preprocessing import StandardScaler
+from scipy.signal import savgol_filter
 
 
 # for version 3 - 'chars' in tasks
@@ -23,18 +24,35 @@ TASK_CHUNKS = {
 
 MAX_ZERO_SEQ_LEN = 200 # cut long pressure=0 at end of file
 
+# for v5 mountains
+MIN_MOUNTAIN_LEN = 10
+SMOOTH_WINDOW = 11
+SMOOTH_POLY = 2
+
 class ZebraWritingDataset(Dataset):
-    def __init__(self, samples, feature_cols, normalize=True, scaler=None):
+    def __init__(self, samples, feature_cols, normalize=True, scaler=None,
+                 use_ina=False, ina_data_dir=None, data_dir=None):
         self.samples = samples
         self.feature_cols = feature_cols
         self.normalize = normalize
         self.scaler = scaler
+        self.use_ina = use_ina
+        self.ina_data_dir = ina_data_dir
+        self.data_dir = data_dir
 
     def __len__(self):
         return len(self.samples)
 
     def __getitem__(self, idx):
         path, label, start_idx, end_idx = self.samples[idx]
+
+        if self.use_ina and self.ina_data_dir is not None and self.data_dir is not None:
+            rel_path = os.path.relpath(path, self.data_dir)
+            ina_path = os.path.join(self.ina_data_dir, rel_path)
+            ina_path = ina_path.replace("】_", "】_in_air_")
+            if os.path.exists(ina_path):
+                path = ina_path
+
         df = pd.read_csv(path)
         x = df[self.feature_cols].values.astype(np.float32)
         if self.normalize and self.scaler is not None:
@@ -140,13 +158,80 @@ def compute_task_chunks(task, file_basename):
     else:
         return 10
 
+    def split_mountain_for_dataloader(pressure):
+        n = len(pressure)
+        if n < 3:
+            return (0, 1), (1, 1), (1, n)
+
+        window = min(SMOOTH_WINDOW, n)
+        if window % 2 == 0:
+            window -= 1
+
+        window = max(3, window)
+        smoothed = savgol_filter(pressure, window_length=window, polyorder=SMOOTH_POLY)
+        diff = np.diff(smoothed)
+
+        # Rising
+        rising_end = 1
+        grace = 3  # allow small decreases
+        for i, d in enumerate(diff):
+            if d <= 0:
+                rising_end = min(i + grace + 1, n // 2)
+                break
+        else:
+            rising_end = n // 2
+
+        # Falling
+        falling_start = n - 1
+        for i, d in enumerate(diff[::-1]):
+            if d >= 0:
+                falling_start = n - 1 - i
+                break
+        else:
+            falling_start = n // 2
+
+        # Middle
+        middle_start = rising_end
+        middle_end = falling_start
+        if middle_end < middle_start:
+            middle_end = middle_start
+        
+        rising = (0, rising_end)
+        middle = (middle_start, middle_end)
+        falling = (falling_start, n)
+
+        return rising, middle, falling
+
+    def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
+        mountains = []
+        in_mountain = False
+        start_idx = 0
+        for i, p in enumerate(pressure):
+            if not in_mountain and p > 0:
+                in_mountain = True
+                start_idx = i
+            elif in_mountain and p == 0:
+                end_idx = i
+                if end_idx - start_idx >= min_len:
+                    mountains.append((start_idx, end_idx))
+                in_mountain = False
+
+        if in_mountain:
+            end_idx = len(pressure)
+            if end_idx - start_idx >= min_len:
+                mountains.append((start_idx, end_idx))
+        return mountains
+
+
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
-                                  version=1, min_len=None, max_len=None, seq_len=200):
+                                  version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
+                                  use_ina=False, ina_data_dir=None, data_dir=None):
     # v1: include zeros
     # v2: skip zeros
     # v3: task-specific largest zero split
     # v4: fixed seqlen (200 default)
-    assert version in (1, 2, 3, 4), "version must be 1,2,3,4"
+    # v5: rising/middle/falling (set one in config)
+    assert version in (1, 2, 3, 4, 5), "version must be 1,2,3,4,5"
     if tasks is not None:
         tasks = set(int(t) for t in tasks)
 
@@ -190,28 +275,41 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
                 num_chunks = compute_task_chunks(task, basename)
                 split_points = get_chunks_indices(pressure, num_chunks)
                 chunks = [(split_points[i], split_points[i + 1]) for i in range(len(split_points) - 1)]
-            else:
+            elif version == 4:
                 x = df[feature_cols].values
                 if len(x) < seq_len:
                     chunks = [(0, len(x))]
                 else:
                     stride = seq_len // 2
                     chunks = [(i, i + seq_len) for i in range(0, len(x) - seq_len + 1, stride)]
+            else:
+                mountains = extract_mountains_indices(pressure)
+                for start, end in mountains:
+                    mountain_pressure = pressure[start:end]
+                    rising, middle, falling = split_mountain_for_dataloader(mountain_pressure)
+                    seg_map = {"rising": rising, "middle": middle, "falling": falling}
+                    seg_start, seg_end = seg_map[segment_type]
+                    seg_start_global = max(0, start + seg_start - 1)
+                    seg_end_global = min(len(pressure), start + seg_end + 1)
+                    samples.append((f, label_id, seg_start_global, seg_end_global))
+                continue  # skip splitting for v5
 
-            # apply max_len splitting (skip for v4
+            # apply max_len splitting (skip for v4)
             final_chunks = []
-            for s, e in chunks:
-                length = e - s
-                if version != 4 and max_len is not None and length > max_len:
-                    for i in range(s, e, max_len):
-                        sub_end = min(i+max_len, e)
-                        if min_len is None or (sub_end-i)>=min_len:
-                            final_chunks.append((i, sub_end))
-                else:
-                    if min_len is None or length >= min_len:
-                        final_chunks.append((s, e))
-
-            samples.extend([(f, label_id, s, e) for s, e in final_chunks])
+            if version not in (4, 5):
+                for s, e in chunks:
+                    length = e - s
+                    if max_len is not None and length > max_len:
+                        for i in range(s, e, max_len):
+                            sub_end = min(i + max_len, e)
+                            if min_len is None or (sub_end - i) >= min_len:
+                                final_chunks.append((i, sub_end))
+                    else:
+                        if min_len is None or length >= min_len:
+                            final_chunks.append((s, e))
+                samples.extend([(f, label_id, s, e) for s, e in final_chunks])
+            else:
+                samples.extend([(f, label_id, s, e) for s, e in chunks]) if version == 4 else None
         return samples
 
     train_samples = generate_chunk_samples(train_files)
@@ -229,8 +327,10 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             all_train_data = np.vstack(all_train_data)
             scaler = StandardScaler().fit(all_train_data)
 
-    train_dataset = ZebraWritingDataset(train_samples, feature_cols, normalize, scaler)
-    test_dataset = ZebraWritingDataset(test_samples, feature_cols, normalize, scaler)
+    train_dataset = ZebraWritingDataset(train_samples, feature_cols, normalize, scaler,
+                                        use_ina=use_ina, ina_data_dir=ina_data_dir, data_dir=root_dir)
+    test_dataset = ZebraWritingDataset(test_samples, feature_cols, normalize, scaler,
+                                       use_ina=use_ina, ina_data_dir=ina_data_dir, data_dir=root_dir)
     return train_dataset, test_dataset
 
 def collate_fn(batch):
@@ -240,10 +340,12 @@ def collate_fn(batch):
     return sequences_padded, labels
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                    version=1, min_len=None, max_len=None, seq_len=200):
+                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
+                    ina_data=False, ina_data_dir=None):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
-        version=version, min_len=min_len, max_len=max_len, seq_len=seq_len
+        version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
+        use_ina=ina_data, ina_data_dir=ina_data_dir, data_dir=root_dir
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)

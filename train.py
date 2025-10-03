@@ -35,6 +35,9 @@ def run(args: DictConfig) -> None:
     feature_cols = args.features
     tasks = args.tasks
     version = args.version
+    segment_type = args.segment_type
+    ina_data = args.ina_data
+    ina_data_dir = args.ina_data_dir
 
     # Hyperparameters
     SEQ_LEN = args.seq_len
@@ -63,7 +66,10 @@ def run(args: DictConfig) -> None:
         version=version,
         min_len=5, # limit sequence size
         max_len=None,
-        seq_len=SEQ_LEN
+        seq_len=SEQ_LEN,
+        segment_type=segment_type,
+        ina_data=ina_data,
+        ina_data_dir=ina_data_dir
     )
 
     print(f"Train samples: {len(train_loader.dataset)}")

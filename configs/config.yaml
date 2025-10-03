@@ -1,8 +1,12 @@
-train_name: ConvBlockClassifier_v1_all_task_wacky
+train_name: ConvBlockClassifier_v1
 version: 1
 # 1: sequence at all pressure=0, include zeros
 # 2: sequence at all pressure=0, cut all zeros
 # 3: sequence at largest n pressure=0, n = chars in task
+# 4: sequence 'rising', 'middle' or 'falling' pressure part
+
+segment_type: rising
+# set to 'rising', 'middle', or 'falling' (for version 4)
 
 model: ConvBlockClassifier
 # One from below:
@@ -10,6 +14,9 @@ model: ConvBlockClassifier
 # TransformerClassifier, LSTMCNNClassifier, ConvBlockClassifier
 
 data_dir: './data'
+
+ina_data: false # if true, run ina data
+ina_data_dir: './data_ina' # ina data path
 
 # ----------------
 num_classes: 2
@@ -30,7 +37,7 @@ load_model: false
 device: cuda:0
 seed: 0
 
-tasks: [3,10,11,12,13,14,15]
+tasks: [1,2,4,5,6,7,8,9]
 # all tasks: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
 # multi stroke tasks: [1,2,4,5,6,7,8,9]
 # single stroke tasks: [3,10,11,12,13,14,15]
