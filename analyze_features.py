@@ -23,6 +23,7 @@ import warnings
 warnings.filterwarnings("ignore")
 # plt.rcParams["font.family"] = "Source Han Code JP"
 
+# ------ Parameters -------
 ATTRIBUTION = "IG" # IG / Occlusion
 
 USE_ALL_SAMPLES = True # False
@@ -32,6 +33,11 @@ PLOT_EVERY_N = 100 # plot every N-th sample; use 1 or "all" to plot all
 TEMPORAL_AGG = "mean" # mean / sum / max - how to aggregate IG over time per-sample
 LIK_THRESH = 0.0 # only use correct samples with likelihood above this for overall avg. Default: 0.0
 REMOVE_ZERO_PADDING = True # whether to remove zero-padding steps at the end of sequences before analysis
+
+# path to model to analyze res from
+MODEL = "ConvBlockClassifier_v1_256_epoch200" # "ConvBlockClassifier_v3_d4_hd256_epoch150"
+model_path = f"saved_models/{MODEL}.pth"
+config_path = f"outputs/{MODEL}/config.yaml"
 
 
 def attr_temporal_agg(attr: torch.Tensor): # attr: ( t, d=20 )
@@ -110,12 +116,6 @@ class IGAccumulatorForSplitMountains:
         ax.legend(loc='upper right', ncols=3)
         fig.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_mountains_{len(split_agg_ig['rising'])}.jpg"), dpi=300)
         plt.close()
-
-
-# path to model to analyze res from
-MODEL = "ConvBlockClassifier_v1_256_epoch200" # "ConvBlockClassifier_v3_d4_hd256_epoch150"
-model_path = f"saved_models/{MODEL}.pth"
-config_path = f"outputs/{MODEL}/config.yaml"
 
 
 #org plots
