@@ -1,34 +1,47 @@
-train_name: LSTMClassifier_
+train_name: ConvBlockClassifier_v1
+version: 1
+# 1: sequence at all pressure=0, include zeros
+# 2: sequence at all pressure=0, cut all zeros
+# 3: sequence at largest n pressure=0, n = chars in task
+# 4: sequence 'rising', 'middle' or 'falling' pressure part
 
-model: LSTMClassifier
+segment_type: rising
+# set to 'rising', 'middle', or 'falling' (for version 4)
+
+model: ConvBlockClassifier
 # One from below:
 # LSTMClassifier, LSTMAttentionClassifier, BiLSTMAttentionClassifier,
 # TransformerClassifier, LSTMCNNClassifier, ConvBlockClassifier
 
+data_dir: './data'
+
+ina_data: false # if true, run ina data
+ina_data_dir: './data_ina' # ina data path
+
 # ----------------
 num_classes: 2
-#in_dim: 784
-
-hid_dim: 64
+hid_dim: 256
 num_layers: 3
-dropout: 0.3
-# ----------------
-
+dropout: 0.4
 batch_size: 32
 lr: 0.0001
 test_ratio: 0.15
-epochs: 60
+epochs: 200
 seq_len: 200
 
-model_name: LSTMClassifier_.pth # name of saved model, different from 'model'
-save_every_n_epochs: 20
+num_blocks: 2 # for ConvBlockClassifier
+
 save_path: saved_models
 load_model: false
 
-device: cuda:0 #TODO apply...
+device: cuda:0
 seed: 0
 
-tasks: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+tasks: [1,2,4,5,6,7,8,9]
+# all tasks: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+# multi stroke tasks: [1,2,4,5,6,7,8,9]
+# single stroke tasks: [3,10,11,12,13,14,15]
+
 features:
   - Pressure
   - Angle
