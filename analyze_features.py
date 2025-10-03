@@ -17,14 +17,13 @@ from models import (
     LSTMCNNClassifier,
     ConvBlockClassifier
 )
-# FIXME: temporary
-from tmp import split_mountain_for_dataloader
+from dataloader import split_mountain_for_dataloader
 
 import warnings
 warnings.filterwarnings("ignore")
 # plt.rcParams["font.family"] = "Source Han Code JP"
 
-ATTRIBUTION = "Occlusion" # IG / Occlusion
+ATTRIBUTION = "IG" # IG / Occlusion
 
 USE_ALL_SAMPLES = True # False
 N_SAMPLES = 100 # only used if USE_ALL_SAMPLES is False
