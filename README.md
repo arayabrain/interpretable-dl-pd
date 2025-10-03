@@ -1,4 +1,4 @@
-# NeuroAI Python project template
+# Setup and example of use
 
 ### Create environment (anaconda)
 
@@ -8,13 +8,36 @@ conda activate pjt-name
 pip install -r requirements.txt
 ```
 
+### Save dataset
+```bash
+.
+├── data/ # Save dataset here (CTL, PD csv data into respective directories)
+│   └── CTL/
+│   └── PD/
+├── data_ina # OPTIONAL if running with 'in air' data
+│   └── CTL/
+│   └── PD/
+```
+
+### Train model
+*Update config/config.yaml to change segmenation method, model, tasks, train parameters, etc.
+```bash
+# inside pjt-name conda env
+python train.py
+```
+
 ### Directory structure
 
 ```bash
 .
 ├── configs/
 │   └── config.yaml
-├── data/ # Where to put your data
+├── data/ # dataset
+│   └── CTL/ 
+│   └── PD/
+├── data_ina # OPTIONAL dataset if running with 'in air'
+│   └── CTL/ 
+│   └── PD/
 ├── models/
 │   └── model.py
 ├── notebooks/ # Jupyter notebooks for exploration
