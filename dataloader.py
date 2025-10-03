@@ -58,7 +58,11 @@ class ZebraWritingDataset(Dataset):
         if self.normalize and self.scaler is not None:
             x = self.scaler.transform(x)
         x = x[start_idx:end_idx]
-        return torch.tensor(x, dtype=torch.float32), torch.tensor(label, dtype=torch.long)
+        return (
+            torch.tensor(x, dtype=torch.float32),
+            torch.tensor(label, dtype=torch.long),
+            os.path.basename(path),
+        )
 
 def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200):
     # cut at pressure = 0, include zeros
@@ -158,69 +162,69 @@ def compute_task_chunks(task, file_basename):
     else:
         return 10
 
-    def split_mountain_for_dataloader(pressure):
-        n = len(pressure)
-        if n < 3:
-            return (0, 1), (1, 1), (1, n)
+def split_mountain_for_dataloader(pressure):
+    n = len(pressure)
+    if n < 3:
+        return (0, 1), (1, 1), (1, n)
 
-        window = min(SMOOTH_WINDOW, n)
-        if window % 2 == 0:
-            window -= 1
+    window = min(SMOOTH_WINDOW, n)
+    if window % 2 == 0:
+        window -= 1
 
-        window = max(3, window)
-        smoothed = savgol_filter(pressure, window_length=window, polyorder=SMOOTH_POLY)
-        diff = np.diff(smoothed)
+    window = max(3, window)
+    smoothed = savgol_filter(pressure, window_length=window, polyorder=SMOOTH_POLY)
+    diff = np.diff(smoothed)
 
-        # Rising
-        rising_end = 1
-        grace = 3  # allow small decreases
-        for i, d in enumerate(diff):
-            if d <= 0:
-                rising_end = min(i + grace + 1, n // 2)
-                break
-        else:
-            rising_end = n // 2
+    # Rising
+    rising_end = 1
+    grace = 3  # allow small decreases
+    for i, d in enumerate(diff):
+        if d <= 0:
+            rising_end = min(i + grace + 1, n // 2)
+            break
+    else:
+        rising_end = n // 2
 
-        # Falling
-        falling_start = n - 1
-        for i, d in enumerate(diff[::-1]):
-            if d >= 0:
-                falling_start = n - 1 - i
-                break
-        else:
-            falling_start = n // 2
+    # Falling
+    falling_start = n - 1
+    for i, d in enumerate(diff[::-1]):
+        if d >= 0:
+            falling_start = n - 1 - i
+            break
+    else:
+        falling_start = n // 2
 
-        # Middle
-        middle_start = rising_end
-        middle_end = falling_start
-        if middle_end < middle_start:
-            middle_end = middle_start
-        
-        rising = (0, rising_end)
-        middle = (middle_start, middle_end)
-        falling = (falling_start, n)
+    # Middle
+    middle_start = rising_end
+    middle_end = falling_start
+    if middle_end < middle_start:
+        middle_end = middle_start
+    
+    rising = (0, rising_end)
+    middle = (middle_start, middle_end)
+    falling = (falling_start, n)
 
-        return rising, middle, falling
+    return rising, middle, falling
 
-    def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
-        mountains = []
-        in_mountain = False
-        start_idx = 0
-        for i, p in enumerate(pressure):
-            if not in_mountain and p > 0:
-                in_mountain = True
-                start_idx = i
-            elif in_mountain and p == 0:
-                end_idx = i
-                if end_idx - start_idx >= min_len:
-                    mountains.append((start_idx, end_idx))
-                in_mountain = False
-
-        if in_mountain:
-            end_idx = len(pressure)
+def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
+    mountains = []
+    in_mountain = False
+    start_idx = 0
+    for i, p in enumerate(pressure):
+        if not in_mountain and p > 0:
+            in_mountain = True
+            start_idx = i
+        elif in_mountain and p == 0:
+            end_idx = i
             if end_idx - start_idx >= min_len:
                 mountains.append((start_idx, end_idx))
-        return mountains
+            in_mountain = False
+
+    if in_mountain:
+        end_idx = len(pressure)
+        if end_idx - start_idx >= min_len:
+            mountains.append((start_idx, end_idx))
+    return mountains
 
 
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
@@ -334,10 +338,10 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
     return train_dataset, test_dataset
 
 def collate_fn(batch):
-    sequences, labels = zip(*batch)
+    sequences, labels, file_names = zip(*batch)
     sequences_padded = pad_sequence(sequences, batch_first=True, padding_value=0.0)
     labels = torch.tensor(labels, dtype=torch.long)
-    return sequences_padded, labels
+    return sequences_padded, labels, file_names
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
                     version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",

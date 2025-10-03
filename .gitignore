@@ -4,3 +4,15 @@ data/*
 !data/.gitkeep
 
 outputs/
+saved_models/
+
+attribution_plots/
+
+*_debug.csv
+
+notebooks/*
+!notebooks/.gitkeep
+!notebooks/plt_datasets.ipynb
+!notebooks/eda.ipynb
+
+tmp.py
