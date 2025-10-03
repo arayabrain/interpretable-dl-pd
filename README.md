@@ -14,7 +14,7 @@ pip install -r requirements.txt
 ├── data/ # Save dataset here (CTL, PD csv data into respective directories)
 │   └── CTL/
 │   └── PD/
-├── data/_ina # OPTIONAL if running with 'in air' data
+├── data_ina # OPTIONAL if running with 'in air' data
 │   └── CTL/
 │   └── PD/
 ```
@@ -35,7 +35,7 @@ python train.py
 ├── data/ # dataset
 │   └── CTL/ 
 │   └── PD/
-├── data/_ina # OPTIONAL dataset if running with 'in air'
+├── data_ina # OPTIONAL dataset if running with 'in air'
 │   └── CTL/ 
 │   └── PD/
 ├── models/
