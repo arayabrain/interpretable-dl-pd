@@ -8,7 +8,7 @@ from captum.attr import IntegratedGradients, NoiseTunnel, Occlusion
 from tqdm import tqdm
 from termcolor import cprint
 
-from dataloader import get_dataloaders
+from dataloader import get_dataloaders, split_mountain_for_dataloader, collate_fn
 from models import (
     LSTMClassifier,
     LSTMAttentionClassifier,
@@ -36,9 +36,13 @@ REMOVE_ZERO_PADDING = True # whether to remove zero-padding steps at the end of 
 
 # path to model to analyze res from
 MODEL = "ConvBlockClassifier_v1_256_epoch200" # "ConvBlockClassifier_v3_d4_hd256_epoch150"
-model_path = f"saved_models/{MODEL}.pth"
-config_path = f"outputs/{MODEL}/config.yaml"
+model_path = f"/home/ahadjiev/zebra-analysis/weights_sharing/ConvBlockClassifier_v1/ConvBlockClassifier_v1_256_epoch200.pth"
+config_path = f"/home/ahadjiev/zebra-analysis/weights_sharing/ConvBlockClassifier_v1/config.yaml"
 
+# Set LOAD_FROM_SAVED_DATASET to True to load test dataset from previous run
+LOAD_FROM_SAVED_DATASET = True  # set True to load previously saved test dataset
+test_dataset_import = "test_dataset_araya.pt"
+test_dataset_export = "test_dataset_export.pt"
 
 def attr_temporal_agg(attr: torch.Tensor): # attr: ( t, d=20 )
     if TEMPORAL_AGG == "max":
@@ -141,8 +145,6 @@ HIDDEN_DIM = config["hid_dim"]
 NUM_CLASSES = config["num_classes"]
 TEST_RATIO = config["test_ratio"]
 SAVE_PATH = config["save_path"]
-# MODEL_NAME = config["model_name"]
-# MODEL_TYPE = config.get("model_type", "lstmcnn") 
 
 np.random.seed(config["seed"])
 torch.manual_seed(config["seed"])
@@ -154,16 +156,25 @@ model.load_state_dict(torch.load(model_path, map_location=device))
 model.to(device)
 model.eval()
 
-_, test_loader = get_dataloaders(
-    root_dir="./data",
-    feature_cols=feature_cols,
-    batch_size=BATCH_SIZE,
-    test_ratio=TEST_RATIO,
-    tasks=config["tasks"],
-    version=1, # config["version"], FIXME
-    min_len=5,
-    max_len=800,
-)
+if LOAD_FROM_SAVED_DATASET and os.path.exists(test_dataset_import):
+    print(f"Loading test dataset from {test_dataset_import} ...")
+    test_dataset = torch.load(test_dataset_import)
+    test_loader = torch.utils.data.DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
+else:
+    _, test_loader = get_dataloaders(
+        root_dir="./data",
+        feature_cols=feature_cols,
+        batch_size=BATCH_SIZE,
+        test_ratio=TEST_RATIO,
+        tasks=config["tasks"],
+        version=config["version"],
+        min_len=5,
+        max_len=800,
+    )
+    
+    # export test dataset for future reproducibility
+    torch.save(test_loader.dataset, test_dataset_export)
+    print(f"Saved test dataset to {test_dataset_export}")
 
 class_map = {0: "CTL", 1: "PD"}
 
@@ -183,7 +194,6 @@ def compute_attributions(model, input_tensor, target_class): # input_tensor: ( 1
             nt_samples=10,
             nt_type="smoothgrad_sq",
             target=target_class,
-            # n_steps=200,
         )
     elif ATTRIBUTION == "Occlusion":
         occlusion = Occlusion(model)

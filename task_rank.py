@@ -21,10 +21,10 @@ from dataloader import collate_fn
 model_path = '/path/to/model.pth'
 config_path = '/path/to/model/config.yaml'
 
-# OPTION:
 # Set LOAD_FROM_SAVED_DATASET to True to load test dataset from previous run
-LOAD_FROM_SAVED_DATASET = False
-saved_test_dataset_path = "test_dataset.pt"
+LOAD_FROM_SAVED_DATASET = True
+test_dataset_path_import = "test_dataset_araya.pt"
+test_dataset_path_export = "test_dataset_export.pt"
 
 # name of output file
 results_csv = 'task_accuracies.csv'
@@ -74,9 +74,9 @@ model.load_state_dict(torch.load(model_path, map_location=device))
 model.to(device)
 model.eval()
 
-if LOAD_FROM_SAVED_DATASET and os.path.exists(saved_test_dataset_path):
-    print(f"Loading test dataset from {saved_test_dataset_path} ...")
-    test_dataset = torch.load(saved_test_dataset_path)
+if LOAD_FROM_SAVED_DATASET and os.path.exists(test_dataset_path_import):
+    print(f"Loading test dataset from {test_dataset_path_import} ...")
+    test_dataset = torch.load(test_dataset_path_import)
     test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
 else:
     # full dataloader
@@ -90,8 +90,8 @@ else:
     )
 
     # export test dataset for future reproducibility
-    torch.save(test_loader.dataset, saved_test_dataset_path)
-    print(f"Saved test dataset to {saved_test_dataset_path}")
+    torch.save(test_loader.dataset, test_dataset_path_export)
+    print(f"Saved test dataset to {test_dataset_path_export}")
 
 # Attach task_id to each sample in test_dataset
 test_dataset = test_loader.dataset
