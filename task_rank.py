@@ -20,6 +20,12 @@ from dataloader import collate_fn
 # set to model and corresponding config
 model_path = '/path/to/model.pth'
 config_path = '/path/to/model/config.yaml'
+
+# OPTION:
+# Set LOAD_FROM_SAVED_DATASET to True to load test dataset from previous run
+LOAD_FROM_SAVED_DATASET = False
+saved_test_dataset_path = "test_dataset.pt"
+
 # name of output file
 results_csv = 'task_accuracies.csv'
 
@@ -68,15 +74,24 @@ model.load_state_dict(torch.load(model_path, map_location=device))
 model.to(device)
 model.eval()
 
-# full dataloader
-train_loader, test_loader = get_dataloaders(
-    root_dir="./data",
-    feature_cols=feature_cols,
-    seq_len=SEQ_LEN,
-    batch_size=BATCH_SIZE,
-    test_ratio=TEST_RATIO,
-    tasks=config["tasks"]
-)
+if LOAD_FROM_SAVED_DATASET and os.path.exists(saved_test_dataset_path):
+    print(f"Loading test dataset from {saved_test_dataset_path} ...")
+    test_dataset = torch.load(saved_test_dataset_path)
+    test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
+else:
+    # full dataloader
+    train_loader, test_loader = get_dataloaders(
+        root_dir="./data",
+        feature_cols=feature_cols,
+        seq_len=SEQ_LEN,
+        batch_size=BATCH_SIZE,
+        test_ratio=TEST_RATIO,
+        tasks=config["tasks"]
+    )
+
+    # export test dataset for future reproducibility
+    torch.save(test_loader.dataset, saved_test_dataset_path)
+    print(f"Saved test dataset to {saved_test_dataset_path}")
 
 # Attach task_id to each sample in test_dataset
 test_dataset = test_loader.dataset
@@ -113,7 +128,7 @@ for task_id in tasks:
     correct = 0
     total = 0
     with torch.no_grad():
-        for x_batch, y_batch in task_loader:
+        for x_batch, y_batch, _ in task_loader:
             x_batch = x_batch.to(device).float()
             y_batch = y_batch.to(device).long()
             outputs = model(x_batch)
