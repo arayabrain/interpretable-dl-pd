@@ -75,3 +75,12 @@ python analyze_features.py
 ```bash
 python task_rank.py
 ```
+
+### Evaluate likelihood of PD per test sample
+
+- Run the following:
+```bash
+python eval_pd_prob.py --config <model_config>.yaml --model <model>.pth
+```
+
+- Results saved in file `<model>_pd_prob.csv`
