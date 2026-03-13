@@ -233,19 +233,31 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
     label_map = {"CTL": 0, "PD": 1}
     all_file_samples = []
 
-    # get files
-    for label_name, label_id in label_map.items():
-        label_dir = os.path.join(root_dir, label_name)
-        if not os.path.isdir(label_dir):
-            continue
-        for f in glob.glob(os.path.join(label_dir, "*.csv")):
-            basename = os.path.basename(f)
+    # search data folder for all csvs, decide class based on filename
+    for root, dirs, files in os.walk(root_dir):
+        for file in files:
+            if not file.lower().endswith(".csv"):
+                continue
+
+            basename = file
+            f = os.path.join(root, file)
+
+            # determine class from fname
+            if basename.startswith("PD"):
+                label_id = label_map["PD"]
+            elif basename.startswith("CTL"):
+                label_id = label_map["CTL"]
+            else:
+                continue # skip if no PD, CTL head
+
+            # detect task
             m = re.search(r"task\s*(\d+)", basename.lower())
             if not m:
                 continue
             task = int(m.group(1))
             if tasks is not None and task not in tasks:
                 continue
+
             all_file_samples.append((f, label_id, task))
 
     # split, files level
