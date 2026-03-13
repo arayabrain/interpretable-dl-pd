@@ -15,9 +15,6 @@ model: ConvBlockClassifier
 
 data_dir: './data' # save CTL/ PD/ folders with dataset csv files inside here
 
-ina_data: false # if true, run ina data
-ina_data_dir: './data_ina' # ina data path
-
 seq_len: 200 # length of sequence for version 4 (fixed length sequencing)
 
 # Training parameters
@@ -28,7 +25,7 @@ dropout: 0.4
 batch_size: 32
 lr: 0.0001
 test_ratio: 0.15
-epochs: 200
+epochs: 50
 
 num_blocks: 2 # for ConvBlockClassifier
 
@@ -44,26 +41,14 @@ tasks: [1,2,4,5,6,7,8,9]
 # single stroke tasks: [3,10,11,12,13,14,15]
 
 features:
-  - Pressure
+  - PressureAverage
   - Angle
-  - GyroX
-  - GyroY
-  - GyroZ
-  - GyroX*GyroY*GyroZ
-  - SQRT(GyroX^2+GyroY^2+GyroZ^2)
   - AccelX
   - AccelY
   - AccelZ
-  - AccelX*AccelY*AccelZ
-  - SQRT(AccelX^2+AccelY^2+AccelZ^2)
-  - VelocityX=(PositionXn-PositionXn-1)/Δt
-  - VelocityY=(PositionYn-PositionYn-1)/Δt
-  - VelocityZ=(PositionZn-PositionZn-1)/Δt
-  - SQRT(VelocityX^2+VelocityY^2+VelocityZ^2)
-  - PosX
-  - PosY
-  - PosZ
-  - SQRT(PosX^2+PosY^2+PosZ^2)
+  - GyroX
+  - GyroY
+  - GyroZ
 
 # Specifies hydra logging directory
 hydra:

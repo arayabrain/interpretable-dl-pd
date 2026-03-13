@@ -31,13 +31,11 @@ SMOOTH_POLY = 2
 
 class ZebraWritingDataset(Dataset):
     def __init__(self, samples, feature_cols, normalize=True, scaler=None,
-                 use_ina=False, ina_data_dir=None, data_dir=None):
+                 data_dir=None):
         self.samples = samples
         self.feature_cols = feature_cols
         self.normalize = normalize
         self.scaler = scaler
-        self.use_ina = use_ina
-        self.ina_data_dir = ina_data_dir
         self.data_dir = data_dir
 
     def __len__(self):
@@ -45,13 +43,6 @@ class ZebraWritingDataset(Dataset):
 
     def __getitem__(self, idx):
         path, label, start_idx, end_idx = self.samples[idx]
-
-        if self.use_ina and self.ina_data_dir is not None and self.data_dir is not None:
-            rel_path = os.path.relpath(path, self.data_dir)
-            ina_path = os.path.join(self.ina_data_dir, rel_path)
-            ina_path = ina_path.replace("】_", "】_in_air_")
-            if os.path.exists(ina_path):
-                path = ina_path
 
         df = pd.read_csv(path)
         x = df[self.feature_cols].values.astype(np.float32)
@@ -229,7 +220,7 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
 
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
-                                  use_ina=False, ina_data_dir=None, data_dir=None):
+                                  data_dir=None):
     # v1: include zeros
     # v2: skip zeros
     # v3: task-specific largest zero split
@@ -242,19 +233,31 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
     label_map = {"CTL": 0, "PD": 1}
     all_file_samples = []
 
-    # get files
-    for label_name, label_id in label_map.items():
-        label_dir = os.path.join(root_dir, label_name)
-        if not os.path.isdir(label_dir):
-            continue
-        for f in glob.glob(os.path.join(label_dir, "*.csv")):
-            basename = os.path.basename(f)
-            m = re.search(r"task(\d+)", basename.lower())
+    # search data folder for all csvs, decide class based on filename
+    for root, dirs, files in os.walk(root_dir):
+        for file in files:
+            if not file.lower().endswith(".csv"):
+                continue
+
+            basename = file
+            f = os.path.join(root, file)
+
+            # determine class from fname
+            if basename.startswith("PD"):
+                label_id = label_map["PD"]
+            elif basename.startswith("CTL"):
+                label_id = label_map["CTL"]
+            else:
+                continue # skip if no PD, CTL head
+
+            # detect task
+            m = re.search(r"task\s*(\d+)", basename.lower())
             if not m:
                 continue
             task = int(m.group(1))
             if tasks is not None and task not in tasks:
                 continue
+
             all_file_samples.append((f, label_id, task))
 
     # split, files level
@@ -267,9 +270,9 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
         samples = []
         for f, label_id, task in file_list:
             df = pd.read_csv(f)
-            if "Pressure" not in df.columns:
+            if "PressureAverage" not in df.columns:
                 continue
-            pressure = df["Pressure"].values
+            pressure = df["PressureAverage"].values
 
             if version == 1:
                 chunks = find_chunks_v1(pressure, min_len)
@@ -332,9 +335,9 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             scaler = StandardScaler().fit(all_train_data)
 
     train_dataset = ZebraWritingDataset(train_samples, feature_cols, normalize, scaler,
-                                        use_ina=use_ina, ina_data_dir=ina_data_dir, data_dir=root_dir)
+                                        data_dir=root_dir)
     test_dataset = ZebraWritingDataset(test_samples, feature_cols, normalize, scaler,
-                                       use_ina=use_ina, ina_data_dir=ina_data_dir, data_dir=root_dir)
+                                       data_dir=root_dir)
     return train_dataset, test_dataset
 
 def collate_fn(batch):
@@ -344,12 +347,11 @@ def collate_fn(batch):
     return sequences_padded, labels, file_names
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
-                    ina_data=False, ina_data_dir=None):
+                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising"):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
-        use_ina=ina_data, ina_data_dir=ina_data_dir, data_dir=root_dir
+        data_dir=root_dir
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
