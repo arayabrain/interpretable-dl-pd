@@ -29,6 +29,10 @@ MIN_MOUNTAIN_LEN = 10
 SMOOTH_WINDOW = 11
 SMOOTH_POLY = 2
 
+COLUMN_ALIASES = {
+    "Pressure": ["Pressure", "PressureAvg", "PressureAverage"],
+}
+
 class ZebraWritingDataset(Dataset):
     def __init__(self, samples, feature_cols, normalize=True, scaler=None,
                  use_ina=False, ina_data_dir=None, data_dir=None):
@@ -64,6 +68,14 @@ class ZebraWritingDataset(Dataset):
             torch.tensor(label, dtype=torch.long),
             os.path.basename(path),
         )
+
+def feature_name_flexibility(df):
+    for actual, aliases in COLUMN_ALIASES.items():
+        for a in aliases:
+            if a in df.columns:
+                df = df.rename(columns={a: actual})
+                break
+    return df
 
 def add_calc_features(df):
     # accel
@@ -315,8 +327,8 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
         samples = []
         for f, label_id, task in file_list:
             df = pd.read_csv(f)
-            if "Pressure" not in df.columns:
-                continue
+            df = feature_name_flexibility(df)
+
             pressure = df["Pressure"].values
 
             if version == 1:
