@@ -29,10 +29,6 @@ MIN_MOUNTAIN_LEN = 10
 SMOOTH_WINDOW = 11
 SMOOTH_POLY = 2
 
-COLUMN_ALIASES = {
-    "Pressure": ["Pressure", "PressureAvg", "PressureAverage"],
-}
-
 class ZebraWritingDataset(Dataset):
     def __init__(self, samples, feature_cols, normalize=True, scaler=None,
                  use_ina=False, ina_data_dir=None, data_dir=None):
@@ -70,10 +66,11 @@ class ZebraWritingDataset(Dataset):
         )
 
 def feature_name_flexibility(df):
-    for actual, aliases in COLUMN_ALIASES.items():
-        for a in aliases:
-            if a in df.columns:
-                df = df.rename(columns={a: actual})
+    # If csv data volumn starts with Press, use that as Pressure
+    if "Pressure" not in df.columns:
+        for col in df.columns:
+            if col.lower().startswith("press"):
+                df = df.rename(columns={col: "Pressure"})
                 break
     return df
 
