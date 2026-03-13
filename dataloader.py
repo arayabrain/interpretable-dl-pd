@@ -45,6 +45,7 @@ class ZebraWritingDataset(Dataset):
         path, label, start_idx, end_idx = self.samples[idx]
 
         df = pd.read_csv(path)
+        df = add_calc_features(df)
         x = df[self.feature_cols].values.astype(np.float32)
         if self.normalize and self.scaler is not None:
             x = self.scaler.transform(x)
@@ -54,6 +55,62 @@ class ZebraWritingDataset(Dataset):
             torch.tensor(label, dtype=torch.long),
             os.path.basename(path),
         )
+
+def feature_name_flexibility(df):
+    # If csv data volumn starts with Press, use that as Pressure
+    if "Pressure" not in df.columns:
+        for col in df.columns:
+            if col.lower().startswith("press"):
+                df = df.rename(columns={col: "Pressure"})
+                break
+    return df
+
+def add_calc_features(df):
+    # accel
+    if all(c in df.columns for c in ["AccelX", "AccelY", "AccelZ"]):
+        ax = df["AccelX"].values
+        ay = df["AccelY"].values
+        az = df["AccelZ"].values
+
+        # 9 AccelX*AccelY、10 AccelY*AccelZ 、11 AccelZ*AccelX
+        df["AccelX_mul_AccelY"] = ax * ay
+        df["AccelY_mul_AccelZ"] = ay * az
+        df["AccelZ_mul_AccelX"] = az * ax
+
+        # 12 AccelX*AccelY*AccelZ
+        df["AccelXYZ_mul"] = ax * ay * az
+
+        # pairwise magnitudes
+        df["AccelXY"] = np.sqrt(ax**2 + ay**2)
+        df["AccelYZ"] = np.sqrt(ay**2 + az**2)
+        df["AccelXZ"] = np.sqrt(ax**2 + az**2)
+
+        # 13 SQRT(AX^2 + AY^2 + AZ^2)
+        df["AccelXYZ"] = np.sqrt(ax**2 + ay**2 + az**2)
+
+    # gyro
+    if all(c in df.columns for c in ["GyroX", "GyroY", "GyroZ"]):
+        gx = df["GyroX"].values
+        gy = df["GyroY"].values
+        gz = df["GyroZ"].values
+
+        # 14 GyroX*GyroY、15 GyrolY*GyroZ 、16 GyroZ*GyroX
+        df["GyroX_mul_GyroY"] = gx * gy
+        df["GyroY_mul_GyroZ"] = gy * gz
+        df["GyroZ_mul_GyroX"] = gz * gx
+
+        # 17 GyroX*GyroY*GyroZ
+        df["GyroXYZ_mul"] = gx * gy * gz
+
+        # existing pairwise magnitudes
+        df["GyroXY"] = np.sqrt(gx**2 + gy**2)
+        df["GyroYZ"] = np.sqrt(gy**2 + gz**2)
+        df["GyroXZ"] = np.sqrt(gx**2 + gz**2)
+
+        # 18 SQRT(GX^2 + GY^2 + GZ^2)
+        df["GyroXYZ"] = np.sqrt(gx**2 + gy**2 + gz**2)
+
+    return df
 
 def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200):
     # cut at pressure = 0, include zeros
@@ -270,9 +327,9 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
         samples = []
         for f, label_id, task in file_list:
             df = pd.read_csv(f)
-            if "PressureAverage" not in df.columns:
-                continue
-            pressure = df["PressureAverage"].values
+            df = feature_name_flexibility(df)
+
+            pressure = df["Pressure"].values
 
             if version == 1:
                 chunks = find_chunks_v1(pressure, min_len)
@@ -328,6 +385,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
         all_train_data = []
         for path, _, start, end in train_samples:
             df = pd.read_csv(path)
+            df = add_calc_features(df)
             x = df[feature_cols].values[start:end]
             all_train_data.append(x)
         if len(all_train_data) > 0:
