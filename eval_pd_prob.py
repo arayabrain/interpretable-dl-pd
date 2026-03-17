@@ -45,10 +45,10 @@ def main():
     feature_cols = cfg["features"]
 
     _, test_loader = get_dataloaders(
-        root_dir=cfg["data_dir"],
+        root_dir=cfg["eval_data"],
         feature_cols=feature_cols,
         batch_size=cfg["batch_size"],
-        test_ratio=cfg["test_ratio"],
+        test_ratio=1, # use all data inside eval_data
         tasks=cfg["tasks"],
         version=cfg["version"],
         min_len=5,
