@@ -16,7 +16,6 @@ from omegaconf import DictConfig
 
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import GroupKFold
 
 from dataloader import (
     ZebraWritingDataset,
@@ -180,8 +179,8 @@ def run(args: DictConfig):
 
     feature_cols = list(args.features)
 
-    N_FOLDS = 5
-    TEST_PER_CLASS = 10
+    N_FOLDS = args.n_folds
+    TEST_RATIO = args.test_ratio
 
     os.makedirs(args.save_path, exist_ok=True)
 
@@ -230,19 +229,24 @@ def run(args: DictConfig):
     np.random.shuffle(pd_participants)
     np.random.shuffle(ctl_participants)
 
-    # -----------------------------------------------------
-    # TEST SPLIT
-    # -----------------------------------------------------
+    
+
+    # number of test participants per class
+    n_test_pd = int(len(pd_participants) * TEST_RATIO)
+    n_test_ctl = int(len(ctl_participants) * TEST_RATIO)
 
     test_participants = (
-        pd_participants[:TEST_PER_CLASS] +
-        ctl_participants[:TEST_PER_CLASS]
+        pd_participants[:n_test_pd] +
+        ctl_participants[:n_test_ctl]
     )
 
     trainval_participants = (
-        pd_participants[TEST_PER_CLASS:] +
-        ctl_participants[TEST_PER_CLASS:]
+        pd_participants[n_test_pd:] +
+        ctl_participants[n_test_ctl:]
     )
+
+    pd_folds = np.array_split(pd_participants[n_test_pd:], N_FOLDS)
+    ctl_folds = np.array_split(ctl_participants[n_test_ctl:], N_FOLDS)
 
     print("\nTEST PARTICIPANTS")
     print("----------------")
@@ -272,15 +276,9 @@ def run(args: DictConfig):
     print("\nFOLD PARTICIPANT PREVIEW")
     print("-" * 40)
 
-    groups = np.array([get_participant_id(s[0]) for s in trainval_samples])
+    for fold in range(N_FOLDS):
 
-    gkf_preview = GroupKFold(n_splits=N_FOLDS)
-
-    for fold, (_, val_idx) in enumerate(gkf_preview.split(trainval_samples, groups=groups)):
-
-        val_samples = [trainval_samples[i] for i in val_idx]
-
-        val_participants = sorted(set(get_participant_id(s[0]) for s in val_samples))
+        val_participants = list(pd_folds[fold]) + list(ctl_folds[fold])
 
         pd_p = [p for p in val_participants if p.startswith("PD")]
         ctl_p = [p for p in val_participants if p.startswith("CTL")]
@@ -291,15 +289,7 @@ def run(args: DictConfig):
             f"(PD={len(pd_p)}, CTL={len(ctl_p)})"
         )
 
-        print("   ", val_participants)
-
-    # -----------------------------------------------------
-    # GROUPKFOLD SETUP
-    # -----------------------------------------------------
-
-    groups = np.array([get_participant_id(s[0]) for s in trainval_samples])
-
-    gkf = GroupKFold(n_splits=N_FOLDS)
+        print("   ", sorted(val_participants))
 
     summary = []
 
@@ -307,16 +297,21 @@ def run(args: DictConfig):
     # KFOLD LOOP
     # -----------------------------------------------------
 
-    for fold, (train_idx, val_idx) in enumerate(
-        gkf.split(trainval_samples, groups=groups)
-    ):
+    for fold in range(N_FOLDS):
 
-        print("\n" + "="*60)
-        print(f"FOLD {fold+1}/{N_FOLDS}")
-        print("="*60)
+        val_participants = list(pd_folds[fold]) + list(ctl_folds[fold])
+        train_participants = [
+            p for p in trainval_participants if p not in val_participants
+        ]
 
-        train_samples = [trainval_samples[i] for i in train_idx]
-        val_samples = [trainval_samples[i] for i in val_idx]
+        train_samples = []
+        val_samples = []
+
+        for p in train_participants:
+            train_samples.extend(participant_samples[p])
+
+        for p in val_participants:
+            val_samples.extend(participant_samples[p])
 
         train_p = sorted(set(get_participant_id(s[0]) for s in train_samples))
         val_p = sorted(set(get_participant_id(s[0]) for s in val_samples))
