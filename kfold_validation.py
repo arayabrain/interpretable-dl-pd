@@ -1,0 +1,460 @@
+
+import os
+import re
+from datetime import datetime
+from collections import defaultdict
+
+import numpy as np
+import torch
+import torch.nn as nn
+from torch.optim import Adam
+from torch.utils.data import DataLoader
+from torch.utils.tensorboard import SummaryWriter
+
+import hydra
+from omegaconf import DictConfig
+
+import pandas as pd
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import GroupKFold
+
+from dataloader import (
+    ZebraWritingDataset,
+    collate_fn,
+    split_dataset_all_zero_chunks,
+    add_calc_features,
+    feature_name_flexibility,
+)
+
+from models import (
+    LSTMClassifier,
+    LSTMAttentionClassifier,
+    BiLSTMAttentionClassifier,
+    TransformerClassifier,
+    LSTMCNNClassifier,
+    ConvBlockClassifier,
+)
+
+
+# ---------------------------------------------------------
+# PARTICIPANT PARSER
+# ---------------------------------------------------------
+
+def get_participant_id(path):
+    fname = os.path.basename(path)
+    m = re.match(r"(PD|CTL)(\d+)", fname)
+    if not m:
+        raise ValueError(f"Cannot parse participant ID from {fname}")
+    return f"{m.group(1)}{m.group(2)}"
+
+
+# ---------------------------------------------------------
+# MODEL BUILDER
+# ---------------------------------------------------------
+
+def build_model(MODEL, feature_cols, HIDDEN_DIM, NUM_CLASSES, P_DROP, args):
+
+    MODEL_CLASSES = {
+        "LSTMClassifier": LSTMClassifier,
+        "LSTMAttentionClassifier": LSTMAttentionClassifier,
+        "BiLSTMAttentionClassifier": BiLSTMAttentionClassifier,
+        "TransformerClassifier": TransformerClassifier,
+        "LSTMCNNClassifier": LSTMCNNClassifier,
+        "ConvBlockClassifier": ConvBlockClassifier,
+    }
+
+    if MODEL not in MODEL_CLASSES:
+        raise ValueError(f"Unknown model {MODEL}")
+
+    if MODEL == "ConvBlockClassifier":
+        return MODEL_CLASSES[MODEL](
+            input_dim=len(feature_cols),
+            hidden_dim=HIDDEN_DIM,
+            num_blocks=args.num_blocks,
+            num_classes=NUM_CLASSES,
+            p_drop=P_DROP,
+        )
+
+    return MODEL_CLASSES[MODEL](
+        input_dim=len(feature_cols),
+        hidden_dim=HIDDEN_DIM,
+        num_classes=NUM_CLASSES,
+    )
+
+
+# ---------------------------------------------------------
+# SCALER
+# ---------------------------------------------------------
+
+def fit_scaler(samples, feature_cols):
+
+    all_data = []
+
+    for path, _, start, end in samples:
+
+        df = pd.read_csv(path)
+        df = feature_name_flexibility(df)
+        df = add_calc_features(df)
+
+        x = df[feature_cols].values[start:end].astype(np.float32)
+        all_data.append(x)
+
+    scaler = StandardScaler().fit(np.vstack(all_data))
+    return scaler
+
+
+def make_dataset(samples, feature_cols, scaler, root_dir):
+
+    return ZebraWritingDataset(
+        samples,
+        feature_cols,
+        normalize=True,
+        scaler=scaler,
+        data_dir=root_dir,
+    )
+
+
+# ---------------------------------------------------------
+# TRAIN / EVAL
+# ---------------------------------------------------------
+
+def train_one_epoch(model, loader, optimizer, criterion, device):
+
+    model.train()
+
+    total_loss, correct, total = 0, 0, 0
+
+    for x, y, _ in loader:
+
+        x, y = x.to(device), y.to(device)
+
+        optimizer.zero_grad()
+
+        outputs = model(x)
+
+        loss = criterion(outputs, y)
+
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item() * y.size(0)
+        correct += (outputs.argmax(1) == y).sum().item()
+        total += y.size(0)
+
+    return total_loss / total, correct / total
+
+
+@torch.no_grad()
+def evaluate(model, loader, criterion, device):
+
+    model.eval()
+
+    total_loss, correct, total = 0, 0, 0
+
+    for x, y, _ in loader:
+
+        x, y = x.to(device), y.to(device)
+
+        outputs = model(x)
+
+        loss = criterion(outputs, y)
+
+        total_loss += loss.item() * y.size(0)
+        correct += (outputs.argmax(1) == y).sum().item()
+        total += y.size(0)
+
+    return total_loss / total, correct / total
+
+
+# ---------------------------------------------------------
+# MAIN
+# ---------------------------------------------------------
+
+@hydra.main(version_base=None, config_path="configs", config_name="config")
+def run(args: DictConfig):
+
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    feature_cols = list(args.features)
+
+    N_FOLDS = 5
+    TEST_PER_CLASS = 10
+
+    os.makedirs(args.save_path, exist_ok=True)
+
+    #log_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    log_dir = os.path.join("outputs_kfold", timestamp)
+
+    debug_dir = os.path.join(log_dir, "debug_splits")
+    os.makedirs(debug_dir, exist_ok=True)
+
+    # -----------------------------------------------------
+    # LOAD ALL SAMPLES
+    # -----------------------------------------------------
+
+    full_ds, _ = split_dataset_all_zero_chunks(
+        root_dir=args.data_dir,
+        feature_cols=feature_cols,
+        normalize=False,
+        test_ratio=0.0,
+        tasks=args.tasks,
+        version=args.version,
+        min_len=5,
+        max_len=None,
+        seq_len=args.seq_len,
+        segment_type=args.segment_type,
+        data_dir=args.data_dir,
+    )
+
+    all_samples = full_ds.samples
+
+    # -----------------------------------------------------
+    # GROUP BY PARTICIPANT
+    # -----------------------------------------------------
+
+    participant_samples = defaultdict(list)
+
+    for s in all_samples:
+        pid = get_participant_id(s[0])
+        participant_samples[pid].append(s)
+
+    participants = sorted(participant_samples.keys())
+
+    pd_participants = [p for p in participants if p.startswith("PD")]
+    ctl_participants = [p for p in participants if p.startswith("CTL")]
+
+    np.random.shuffle(pd_participants)
+    np.random.shuffle(ctl_participants)
+
+    # -----------------------------------------------------
+    # TEST SPLIT
+    # -----------------------------------------------------
+
+    test_participants = (
+        pd_participants[:TEST_PER_CLASS] +
+        ctl_participants[:TEST_PER_CLASS]
+    )
+
+    trainval_participants = (
+        pd_participants[TEST_PER_CLASS:] +
+        ctl_participants[TEST_PER_CLASS:]
+    )
+
+    print("\nTEST PARTICIPANTS")
+    print("----------------")
+    print(sorted(test_participants))
+
+    test_samples = []
+    trainval_samples = []
+
+    for p in test_participants:
+        test_samples.extend(participant_samples[p])
+
+    for p in trainval_participants:
+        trainval_samples.extend(participant_samples[p])
+
+    pd.DataFrame({"test_participants": test_participants}).to_csv(
+        os.path.join(debug_dir, "test_participants.csv"),
+        index=False
+    )
+
+    print(f"\nTest samples: {len(test_samples)}")
+    print(f"Train+Val samples: {len(trainval_samples)}")
+
+    # -----------------------------------------------------
+    # PREVIEW FOLD PARTICIPANTS
+    # -----------------------------------------------------
+
+    print("\nFOLD PARTICIPANT PREVIEW")
+    print("-" * 40)
+
+    groups = np.array([get_participant_id(s[0]) for s in trainval_samples])
+
+    gkf_preview = GroupKFold(n_splits=N_FOLDS)
+
+    for fold, (_, val_idx) in enumerate(gkf_preview.split(trainval_samples, groups=groups)):
+
+        val_samples = [trainval_samples[i] for i in val_idx]
+
+        val_participants = sorted(set(get_participant_id(s[0]) for s in val_samples))
+
+        pd_p = [p for p in val_participants if p.startswith("PD")]
+        ctl_p = [p for p in val_participants if p.startswith("CTL")]
+
+        print(
+            f"Fold {fold+1}: "
+            f"{len(val_participants)} participants "
+            f"(PD={len(pd_p)}, CTL={len(ctl_p)})"
+        )
+
+        print("   ", val_participants)
+
+    # -----------------------------------------------------
+    # GROUPKFOLD SETUP
+    # -----------------------------------------------------
+
+    groups = np.array([get_participant_id(s[0]) for s in trainval_samples])
+
+    gkf = GroupKFold(n_splits=N_FOLDS)
+
+    summary = []
+
+    # -----------------------------------------------------
+    # KFOLD LOOP
+    # -----------------------------------------------------
+
+    for fold, (train_idx, val_idx) in enumerate(
+        gkf.split(trainval_samples, groups=groups)
+    ):
+
+        print("\n" + "="*60)
+        print(f"FOLD {fold+1}/{N_FOLDS}")
+        print("="*60)
+
+        train_samples = [trainval_samples[i] for i in train_idx]
+        val_samples = [trainval_samples[i] for i in val_idx]
+
+        train_p = sorted(set(get_participant_id(s[0]) for s in train_samples))
+        val_p = sorted(set(get_participant_id(s[0]) for s in val_samples))
+
+        print("\nTRAIN PARTICIPANTS")
+        print(train_p)
+
+        print("\nVAL PARTICIPANTS")
+        print(val_p)
+
+        pd.DataFrame({
+            "train_participants": train_p + [""]*(max(len(train_p),len(val_p))-len(train_p)),
+            "val_participants": val_p + [""]*(max(len(train_p),len(val_p))-len(val_p)),
+        }).to_csv(
+            os.path.join(debug_dir, f"fold{fold+1}_participants.csv"),
+            index=False
+        )
+
+        scaler = fit_scaler(train_samples, feature_cols)
+
+        train_ds = make_dataset(train_samples, feature_cols, scaler, args.data_dir)
+        val_ds = make_dataset(val_samples, feature_cols, scaler, args.data_dir)
+        test_ds = make_dataset(test_samples, feature_cols, scaler, args.data_dir)
+
+        train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn)
+        val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
+        test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
+
+        model = build_model(
+            args.model,
+            feature_cols,
+            args.hid_dim,
+            args.num_classes,
+            args.dropout,
+            args
+        ).to(device)
+
+        optimizer = Adam(model.parameters(), lr=args.lr)
+        criterion = nn.CrossEntropyLoss()
+
+        best_val = -1
+        best_model_path = None
+
+        writer = SummaryWriter(os.path.join(log_dir, f"fold_{fold+1}"))
+
+        for epoch in range(args.epochs):
+
+            tr_loss, tr_acc = train_one_epoch(model, train_loader, optimizer, criterion, device)
+            val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+            print(
+                f"Epoch {epoch+1}/{args.epochs} | "
+                f"Train {tr_acc:.4f} | Val {val_acc:.4f}"
+            )
+
+            writer.add_scalar("Acc/train", tr_acc, epoch)
+            writer.add_scalar("Acc/val", val_acc, epoch)
+
+            # -------------------------------------------------
+            # SAVE EVERY N
+            # -------------------------------------------------
+            if args.save_mode in ("every_n", "both") and (epoch + 1) % args.save_every_n == 0:
+
+                every_n_path = os.path.join(
+                    args.save_path,
+                    f"kfold_{args.train_name}_fold{fold+1}_epoch{epoch+1}.pth"
+                )
+
+                torch.save(model.state_dict(), every_n_path)
+
+                print(f"[every_n] Saved checkpoint → {every_n_path}")
+
+            # -------------------------------------------------
+            # TRACK BEST VAL
+            # -------------------------------------------------
+            if val_acc > best_val:
+
+                best_val = val_acc
+
+                if args.save_mode in ("best", "both"):
+
+                    if best_model_path and os.path.exists(best_model_path):
+                        os.remove(best_model_path)
+
+                    best_model_path = os.path.join(
+                        args.save_path,
+                        f"kfold_{args.train_name}_fold{fold+1}_epoch{epoch+1}_best.pth"
+                    )
+
+                    torch.save(model.state_dict(), best_model_path)
+
+                    print(f"[best] New best model → {best_model_path}")
+
+        writer.close()
+
+        if best_model_path is not None:
+            model.load_state_dict(torch.load(best_model_path, map_location=device))
+
+        _, test_acc = evaluate(model, test_loader, criterion, device)
+
+        print(f"\nFold {fold+1} Test Acc: {test_acc:.4f}")
+
+        summary.append({
+            "fold": fold+1,
+            "val_acc": best_val,
+            "test_acc": test_acc
+        })
+
+    # -----------------------------------------------------
+    # FINAL SUMMARY
+    # -----------------------------------------------------
+
+    val_scores = [s["val_acc"] for s in summary]
+    test_scores = [s["test_acc"] for s in summary]
+
+    print("\n" + "="*60)
+    print("FINAL SUMMARY")
+    print("="*60)
+
+    for s in summary:
+        print(
+            f"Fold {s['fold']} | "
+            f"Val {s['val_acc']:.4f} | "
+            f"Test {s['test_acc']:.4f}"
+        )
+
+    print("-"*40)
+
+    summary_path = os.path.join(
+        log_dir,
+        f"{args.train_name}_kfold_summary.csv"
+    )
+
+    df_summary = pd.DataFrame(summary)
+    df_summary.to_csv(summary_path, index=False)
+
+    print(f"\nSummary saved → {summary_path}")
+
+
+if __name__ == "__main__":
+    run()
