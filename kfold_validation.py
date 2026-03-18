@@ -245,8 +245,12 @@ def run(args: DictConfig):
         ctl_participants[n_test_ctl:]
     )
 
-    pd_folds = np.array_split(pd_participants[n_test_pd:], N_FOLDS)
-    ctl_folds = np.array_split(ctl_participants[n_test_ctl:], N_FOLDS)
+    if N_FOLDS == 1:
+        pd_folds = [np.array([])]   # no val participants
+        ctl_folds = [np.array([])]
+    else:
+        pd_folds = np.array_split(pd_participants[n_test_pd:], N_FOLDS)
+        ctl_folds = np.array_split(ctl_participants[n_test_ctl:], N_FOLDS)
 
     print("\nTEST PARTICIPANTS")
     print("----------------")
@@ -299,10 +303,15 @@ def run(args: DictConfig):
 
     for fold in range(N_FOLDS):
 
-        val_participants = list(pd_folds[fold]) + list(ctl_folds[fold])
-        train_participants = [
-            p for p in trainval_participants if p not in val_participants
-        ]
+        if N_FOLDS == 1:
+            # special case: no validation fold, use test as validation
+            train_participants = trainval_participants
+            val_participants = test_participants
+        else:
+            val_participants = list(pd_folds[fold]) + list(ctl_folds[fold])
+            train_participants = [
+                p for p in trainval_participants if p not in val_participants
+            ]
 
         train_samples = []
         val_samples = []
