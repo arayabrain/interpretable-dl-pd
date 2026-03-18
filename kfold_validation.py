@@ -378,6 +378,8 @@ def run(args: DictConfig):
 
             writer.add_scalar("Acc/train", tr_acc, epoch)
             writer.add_scalar("Acc/val", val_acc, epoch)
+            writer.add_scalar("Loss/train", tr_loss, epoch)
+            writer.add_scalar("Loss/val", val_loss, epoch)
 
             # -------------------------------------------------
             # SAVE EVERY N
