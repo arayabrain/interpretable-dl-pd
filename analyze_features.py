@@ -1,12 +1,14 @@
 import os, sys
 import torch
 import numpy as np
+import pandas as pd
 from scipy import stats
 import matplotlib.pyplot as plt
 import yaml
 from captum.attr import IntegratedGradients, NoiseTunnel, Occlusion
 from tqdm import tqdm
 from termcolor import cprint
+from os.path import join
 
 from dataloader import get_dataloaders
 from models import (
@@ -24,7 +26,8 @@ warnings.filterwarnings("ignore")
 # plt.rcParams["font.family"] = "Source Han Code JP"
 
 # ------ Parameters -------
-ATTRIBUTION = "IG" # IG / Occlusion
+ATTRIBUTION = "Occlusion" # IG / Occlusion
+ZERO_CLIP_OCC = False
 
 USE_ALL_SAMPLES = True # False
 N_SAMPLES = 100 # only used if USE_ALL_SAMPLES is False
@@ -55,6 +58,9 @@ def attr_temporal_agg(attr: torch.Tensor): # attr: ( t, d=20 )
 def path2task(path) -> int:
     return int(path.split("【")[-1].split("】")[0].replace("task", ""))
 
+def path2subject(path) -> str:
+    return path.split("】")[1].split("_")[1] # e.g.) CTL1, PD1
+
 
 def find_zero_pad(pressure):
     nonzero_area = ~np.isclose(pressure, 0.0, atol=1e-5)
@@ -70,12 +76,14 @@ class IGAccumulatorForSplitMountains:
         self.features = features
 
         self.split_agg_ig = {"rising": [], "middle": [], "falling": []}
+        self.split_agg_ig_subjects = {f"{k}_subjects": [] for k in self.split_agg_ig.keys()}
 
-    def accumulate(self, ig, input_tensor):
+    def accumulate(self, ig, input_tensor, subject_id: str):
         """
         Args:
             ig ( t, d=20 ): _description_
             input_tensor ( t, d=20 ): _description_
+            subject_id: e.g. CTL1, PD1
         """
         pressure = self.scaler.inverse_transform(input_tensor.cpu().numpy())[:, 0]
         pad = find_zero_pad(pressure)
@@ -86,46 +94,58 @@ class IGAccumulatorForSplitMountains:
         for key, (start, end) in zip(self.split_agg_ig.keys(), [rising, middle, falling]):
             if end - start > 0:
                 self.split_agg_ig[key].append(attr_temporal_agg(ig[start:end]))
+                self.split_agg_ig_subjects[f"{key}_subjects"].append(subject_id)
 
         return rising, middle, falling
     
     def save_plots(self):
         split_agg_ig = {k: np.stack(v) for k, v in self.split_agg_ig.items()} # ( n_samples, d=20 )
+        split_agg_ig_subjects = {k: np.array(v) for k, v in self.split_agg_ig_subjects.items()}
+        np.savez(join(paths["overall"], "attribution_phases.npz"), **split_agg_ig, **split_agg_ig_subjects)
 
         x = np.arange(len(self.features))  # the label locations
         width = 0.25  # the width of the bars
         multiplier = 0
 
         fig, ax = plt.subplots(figsize=(12, 5), tight_layout=True)
+        
+        df_mean = pd.DataFrame(index=split_agg_ig.keys(), columns=self.features)
+        df_sem = pd.DataFrame(index=split_agg_ig.keys(), columns=self.features)
 
         for part, agg_ig in split_agg_ig.items():
+            means = np.nanmean(agg_ig, axis=0)
+            sems = stats.sem(agg_ig, axis=0, nan_policy='omit')
+            
             offset = width * multiplier
-            ax.bar(
-                x + offset,
-                np.nanmean(agg_ig, axis=0),
-                width,
-                yerr=stats.sem(agg_ig, axis=0, nan_policy='omit'),
-                label=part,
-            )
+            ax.bar(x + offset, means, width, yerr=sems, label=part)
             multiplier += 1
+            
+            df_mean.loc[part] = means
+            df_sem.loc[part] = sems
 
         # Add some text for labels, title and custom x-axis tick labels, etc.
         ax.set_ylabel('Attribution')
         ax.set_title('Average IG per Feature Across Split Mountains')
         ax.set_xticks(x + width, short_feature_cols, rotation=45)
         ax.legend(loc='upper right', ncols=3)
-        fig.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_mountains_{len(split_agg_ig['rising'])}.jpg"), dpi=300)
+        filename = f"overall_averaged_correct_mountains_{len(split_agg_ig['rising'])}"
+        fig.savefig(join(paths["overall"], f"{filename}.jpg"), dpi=300)
         plt.close()
+        
+        with open(join(paths["overall"], f"{filename}_data.csv"), "w") as f:
+            df_mean.to_csv(f)
+            f.write("\n")
+            df_sem.to_csv(f)
 
 
 #org plots
 path_res = f"attribution_plots/{ATTRIBUTION}"
 paths = {
-    "with_labels_correct": os.path.join(path_res, "per_sample_with_labels_correct"),
-    "with_labels_incorrect": os.path.join(path_res, "per_sample_with_labels_incorrect"),
-    "averaged_correct": os.path.join(path_res, "per_sample_averaged_correct"),
-    "averaged_incorrect": os.path.join(path_res, "per_sample_averaged_incorrect"),
-    "overall": os.path.join(path_res, f"overall_agg-{TEMPORAL_AGG}_lik-{LIK_THRESH}"),
+    "with_labels_correct": join(path_res, "per_sample_with_labels_correct"),
+    "with_labels_incorrect": join(path_res, "per_sample_with_labels_incorrect"),
+    "averaged_correct": join(path_res, "per_sample_averaged_correct"),
+    "averaged_incorrect": join(path_res, "per_sample_averaged_incorrect"),
+    "overall": join(path_res, f"overall_agg-{TEMPORAL_AGG}_lik-{LIK_THRESH}"),
 }
 
 for p in paths.values():
@@ -194,7 +214,8 @@ def compute_attributions(model, input_tensor, target_class): # input_tensor: ( 1
             sliding_window_shapes=(3, 1),
             baselines=0,
         )
-        attributions = attributions.clip(min=0)
+        if ZERO_CLIP_OCC:
+            attributions = attributions.clip(min=0)
     else:
         raise ValueError(f"Unknown attribution type: {ATTRIBUTION}")
     
@@ -205,7 +226,7 @@ split_igs = IGAccumulatorForSplitMountains(test_loader.dataset.scaler, short_fea
 
 sample_idx = 0
 all_sample_agg_ig = [] # temporally aggregated (mean or max) per sample
-all_task_ids = []
+all_task_ids, all_subject_ids = [], []
 classwise_igs = {0: [], 1: []}
 
 with torch.no_grad():
@@ -242,10 +263,12 @@ with torch.no_grad():
                 all_sample_agg_ig.append(agg_ig)
                 classwise_igs[label].append(agg_ig)
                 
-                ri, mi, fa = split_igs.accumulate(attr, input_tensor.squeeze(0))
+                ri, mi, fa = split_igs.accumulate(
+                    attr, input_tensor.squeeze(0), path2subject(filename)
+                )
                 
                 all_task_ids.append(path2task(filename))
-
+                all_subject_ids.append(path2subject(filename))
             # decide if we should plot this sample (for runs with too many samples skip some!!)
             do_plot = False
             if PLOT_EVERY_N == "all" or PLOT_EVERY_N == 1:
@@ -307,7 +330,7 @@ with torch.no_grad():
                 axes[-1].set_xlabel("Sequence Step", fontsize=12)
                 plt.tight_layout()
                 save_dir_full = paths[f"with_labels_{status}"]
-                plt.savefig(os.path.join(save_dir_full, f"per_sample_with_labels_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
+                plt.savefig(join(save_dir_full, f"per_sample_with_labels_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
                 plt.close()
 
                 # average IG per feature (sample)
@@ -326,7 +349,7 @@ with torch.no_grad():
                 plt.xticks(rotation=45)
                 plt.tight_layout()
                 save_dir_avg = paths[f"averaged_{status}"]
-                plt.savefig(os.path.join(save_dir_avg, f"per_sample_averaged_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
+                plt.savefig(join(save_dir_avg, f"per_sample_averaged_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
                 plt.close()
 
             sample_idx += 1
@@ -336,7 +359,7 @@ with torch.no_grad():
 
 # average IG per feature across all correct samples (with std)
 all_attrs = np.stack(all_sample_agg_ig) # ( n_correct, d=20 )
-cprint(f"all_attrs: {all_attrs.shape}", "yellow")
+cprint(f"all_attrs: {all_attrs.shape}, all_subject_ids: {len(all_subject_ids)}", "yellow")
 all_avg_attr = np.mean(all_attrs, axis=0)
 all_sem_attr = stats.sem(all_attrs, axis=0)
 
@@ -350,7 +373,7 @@ plt.title(
 )
 plt.xticks(rotation=45)
 plt.tight_layout()
-plt.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_all_{len(all_sample_agg_ig)}.jpg"), dpi=300)
+plt.savefig(join(paths["overall"], f"overall_averaged_correct_all_{len(all_sample_agg_ig)}.jpg"), dpi=300)
 plt.close()
 
 # per-class averages
@@ -370,7 +393,7 @@ for cls in [0, 1]:
         )
         plt.xticks(rotation=45)
         plt.tight_layout()
-        plt.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_{class_map[cls]}_{len(classwise_igs[cls])}.jpg"), dpi=300)
+        plt.savefig(join(paths["overall"], f"overall_averaged_correct_{class_map[cls]}_{len(classwise_igs[cls])}.jpg"), dpi=300)
         plt.close()
         
 # features v tasks attribution matrix
@@ -378,6 +401,11 @@ tasks = sorted(set(all_task_ids))
 cprint(f"Plotting feature vs task matrix for tasks {tasks}", "cyan")
 assert len(all_task_ids) == all_attrs.shape[0]
 all_task_ids = np.array(all_task_ids)
+# save for statistical analysis
+taskwise_attrs = {f"task{t}": all_attrs[all_task_ids == t] for t in tasks} # dict of ( n_samples_task, d=20 )
+taskwise_subjects = {f"task{t}_subjects": np.array(all_subject_ids)[all_task_ids == t] for t in tasks}
+np.savez(join(paths["overall"], f"attribution_tasks.npz"), **taskwise_attrs, **taskwise_subjects)
+
 taskwise_attrs = np.stack([all_attrs[all_task_ids == t].mean(axis=0) for t in tasks]) # ( n_tasks, d=20 )
 fig, ax = plt.subplots(figsize=(10, 6), tight_layout=True)
 im = ax.imshow(taskwise_attrs, aspect='auto', cmap='viridis')
@@ -388,8 +416,15 @@ ax.set_ylabel("Task")
 ax.set_title(f"Average {ATTRIBUTION} per Feature vs Task")
 cbar = ax.figure.colorbar(im, ax=ax)
 cbar.ax.set_ylabel("Attribution", rotation=-90, va="bottom")
-fig.savefig(os.path.join(paths["overall"], f"overall_averaged_correct_feature_vs_task_matrix_{len(all_sample_agg_ig)}.jpg"), dpi=300)
+fig.savefig(join(paths["overall"], f"overall_averaged_correct_feature_vs_task_matrix_{len(all_sample_agg_ig)}.jpg"), dpi=300)
 plt.close()
+
+df = pd.DataFrame(
+    taskwise_attrs,
+    index=[f"task{t}" for t in tasks],
+    columns=short_feature_cols,
+)
+df.to_csv(join(paths["overall"], f"overall_averaged_correct_feature_vs_task_matrix_{len(all_sample_agg_ig)}.csv"))
 
 split_igs.save_plots()
 
