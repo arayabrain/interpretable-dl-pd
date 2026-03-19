@@ -17,6 +17,8 @@ from omegaconf import DictConfig
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
+import wandb
+
 from dataloader import (
     ZebraWritingDataset,
     collate_fn,
@@ -171,6 +173,12 @@ def evaluate(model, loader, criterion, device):
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def run(args: DictConfig):
+
+    if args.use_wandb:
+        wandb.init(
+            project="zebra-writing",
+            config=dict(args)
+        )
 
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -358,7 +366,11 @@ def run(args: DictConfig):
             args
         ).to(device)
 
-        optimizer = Adam(model.parameters(), lr=args.lr)
+        optimizer = Adam(
+            model.parameters(),
+            lr=args.lr,
+            weight_decay=args.weight_decay
+        )
         criterion = nn.CrossEntropyLoss()
 
         best_val = -1
@@ -380,6 +392,14 @@ def run(args: DictConfig):
             writer.add_scalar("Acc/val", val_acc, epoch)
             writer.add_scalar("Loss/train", tr_loss, epoch)
             writer.add_scalar("Loss/val", val_loss, epoch)
+
+            if args.use_wandb:
+                wandb.log({
+                    "train_acc": tr_acc,
+                    "val_acc": val_acc,
+                    "train_loss": tr_loss,
+                    "val_loss": val_loss,
+                })
 
             # -------------------------------------------------
             # SAVE EVERY N
@@ -417,6 +437,10 @@ def run(args: DictConfig):
                     print(f"[best] New best model → {best_model_path}")
 
         writer.close()
+        if args.use_wandb:
+            wandb.log({
+                "final_val_acc": val_acc
+            })
 
         if best_model_path is not None:
             model.load_state_dict(torch.load(best_model_path, map_location=device))
