@@ -16,3 +16,5 @@ notebooks/*
 !notebooks/eda.ipynb
 
 tmp.py
+
+.vscode/
