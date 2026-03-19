@@ -1,6 +1,6 @@
 program: sweep_runner.py
 
-method: grid
+method: random
 
 metric:
   name: final_val_acc
