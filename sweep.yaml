@@ -1,0 +1,20 @@
+program: sweep_runner.py
+
+method: grid
+
+metric:
+  name: final_val_acc
+  goal: maximize
+
+parameters:
+  dropout:
+    values: [0.2, 0.3, 0.4, 0.5]
+
+  weight_decay:
+    values: [1e-5, 1e-4, 1e-3, 1e-2]
+
+  hid_dim:
+    values: [32, 64, 128]
+
+  num_layers:
+    values: [1, 2, 3]
