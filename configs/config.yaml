@@ -23,22 +23,24 @@ num_classes: 2
 hid_dim: 256
 num_layers: 3
 dropout: 0.4
+weight_decay: .001
 batch_size: 32
 lr: 0.0001
 test_ratio: 0.2
 epochs: 50
 
 save_mode: every_n # options: "best", "every_n", "both"
-save_every_n: 10
+save_every_n: 20
 
 num_blocks: 2 # for ConvBlockClassifier
 
 save_path: saved_models # models will be saved here
 load_model: false
 
-n_folds: 5 # for kfold validation test
+n_folds: 1 # for kfold validation test
 
 device: cuda:0
+use_wandb: true
 seed: 0
 
 tasks: [1,2,4,5,6,7,8,9]
