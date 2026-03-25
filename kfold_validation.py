@@ -25,6 +25,7 @@ from dataloader import (
     split_dataset_all_zero_chunks,
     add_calc_features,
     feature_name_flexibility,
+    make_bucket_loader,
 )
 
 from models import (
@@ -199,6 +200,14 @@ def run(args: DictConfig):
     debug_dir = os.path.join(log_dir, "debug_splits")
     os.makedirs(debug_dir, exist_ok=True)
 
+    # Save config file
+    from omegaconf import OmegaConf
+    os.makedirs(log_dir, exist_ok=True)
+    config_save_path = os.path.join(log_dir, "config.yaml")
+    OmegaConf.save(config=args, f=config_save_path)
+
+    print(f"Saved config → {config_save_path}")
+
     # -----------------------------------------------------
     # LOAD ALL SAMPLES
     # -----------------------------------------------------
@@ -210,11 +219,12 @@ def run(args: DictConfig):
         test_ratio=0.0,
         tasks=args.tasks,
         version=args.version,
-        min_len=5,
+        min_len=10,
         max_len=None,
         seq_len=args.seq_len,
         segment_type=args.segment_type,
         data_dir=args.data_dir,
+        pressure_threshold=args.pressure_threshold
     )
 
     all_samples = full_ds.samples
@@ -353,9 +363,15 @@ def run(args: DictConfig):
         val_ds = make_dataset(val_samples, feature_cols, scaler, args.data_dir)
         test_ds = make_dataset(test_samples, feature_cols, scaler, args.data_dir)
 
-        train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn)
-        val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
-        test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
+        # Bucket batching of similar len sequences (padding improvement)
+        if args.bucket_batching:
+            train_loader = make_bucket_loader(train_ds, args.batch_size, shuffle=True,  collate_fn=collate_fn, seed=args.seed)
+            val_loader   = make_bucket_loader(val_ds,   args.batch_size, shuffle=False, collate_fn=collate_fn, seed=args.seed)
+            test_loader  = make_bucket_loader(test_ds,  args.batch_size, shuffle=False, collate_fn=collate_fn, seed=args.seed)
+        else:
+            train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,  collate_fn=collate_fn)
+            val_loader   = DataLoader(val_ds,   batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
+            test_loader  = DataLoader(test_ds,  batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
 
         model = build_model(
             args.model,
