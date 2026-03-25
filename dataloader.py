@@ -45,6 +45,7 @@ class ZebraWritingDataset(Dataset):
         path, label, start_idx, end_idx = self.samples[idx]
 
         df = pd.read_csv(path)
+        df = feature_name_flexibility(df)
         df = add_calc_features(df)
         x = df[self.feature_cols].values.astype(np.float32)
         if self.normalize and self.scaler is not None:
@@ -385,6 +386,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
         all_train_data = []
         for path, _, start, end in train_samples:
             df = pd.read_csv(path)
+            df = feature_name_flexibility(df)
             df = add_calc_features(df)
             x = df[feature_cols].values[start:end]
             all_train_data.append(x)

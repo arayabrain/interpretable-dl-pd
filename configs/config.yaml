@@ -24,13 +24,18 @@ num_layers: 3
 dropout: 0.4
 batch_size: 32
 lr: 0.0001
-test_ratio: 0.15
+test_ratio: 0.2
 epochs: 50
+
+save_mode: every_n # options: "best", "every_n", "both"
+save_every_n: 10
 
 num_blocks: 2 # for ConvBlockClassifier
 
 save_path: saved_models # models will be saved here
 load_model: false
+
+n_folds: 5 # for kfold validation test
 
 device: cuda:0
 seed: 0
@@ -41,7 +46,7 @@ tasks: [1,2,4,5,6,7,8,9]
 # single stroke tasks: [3,10,11,12,13,14,15]
 
 features:
-  - PressureAverage
+  - Pressure
   - Angle
   - AccelX
   - AccelY

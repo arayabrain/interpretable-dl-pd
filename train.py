@@ -47,6 +47,9 @@ def run(args: DictConfig) -> None:
     LEARNING_RATE = args.lr
     TEST_RATIO = args.test_ratio
 
+    SAVE_MODE = args.save_mode
+    SAVE_EVERY_N = args.save_every_n
+
     SAVE_PATH = args.save_path
     MODEL_NAME = args.train_name + ".pth"
     LOAD_MODEL = args.load_model
@@ -171,8 +174,13 @@ def run(args: DictConfig) -> None:
             test_acc = test_correct / test_total
             print(f"             → Test Accuracy: {test_acc:.4f}")
 
-        # Save best model (replace old if surpassed)
-        if test_acc > best_test_acc:
+        # Save model
+        if SAVE_MODE in ("every_n", "both") and (epoch + 1) % SAVE_EVERY_N == 0:
+            every_n_path = os.path.join(SAVE_PATH, f"{MODEL_NAME.replace('.pth','')}_epoch{epoch+1}.pth")
+            torch.save(model.state_dict(), every_n_path)
+            print(f"[every_n] Saved checkpoint → {every_n_path}")
+
+        if SAVE_MODE in ("best", "both") and test_acc > best_test_acc:
             best_test_acc = test_acc
             if best_model_path and os.path.exists(best_model_path):
                 os.remove(best_model_path)
