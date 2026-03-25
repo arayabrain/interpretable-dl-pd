@@ -13,7 +13,8 @@ model: ConvBlockClassifier
 # LSTMClassifier, LSTMAttentionClassifier, BiLSTMAttentionClassifier,
 # TransformerClassifier, LSTMCNNClassifier, ConvBlockClassifier
 
-data_dir: './data' # save CTL/ PD/ folders with dataset csv files inside here
+data_dir: './data' # save dataset csv files here
+eval_dir: './eval_data' # save eval dataset csv files here
 
 seq_len: 200 # length of sequence for version 4 (fixed length sequencing)
 
