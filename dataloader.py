@@ -62,14 +62,14 @@ def time_warp(x, sigma=0.2, knot=4):
 
 class ZebraWritingDataset(Dataset):
     def __init__(self, samples, feature_cols, normalize=True, scaler=None,
-                 data_dir=None, augment=False):
+                 data_dir=None, augmentation=False):
         self.samples = samples
         self.feature_cols = feature_cols
         self.normalize = normalize
         self.scaler = scaler
         self.data_dir = data_dir
 
-        self.augment = augment
+        self.augmentation = augmentation
         # probabilities for each augmentation
         self.aug_probs = {
                 "jitter": 0.05,
@@ -92,7 +92,7 @@ class ZebraWritingDataset(Dataset):
         x = x[start_idx:end_idx]
 
         # apply augmentation on train
-        if self.augment:
+        if self.augmentation:
             if np.random.rand() < self.aug_probs["jitter"]:
                 x = jitter(x)
             if np.random.rand() < self.aug_probs["scaling"]:
@@ -326,7 +326,7 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN, pressure_thres
 
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
-                                  data_dir=None, pressure_threshold=15.0, augment=False):
+                                  data_dir=None, pressure_threshold=15.0, augmentation=False):
     # v1: include zeros
     # v2: skip zeros
     # v3: task-specific largest zero split
@@ -443,9 +443,9 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             scaler = StandardScaler().fit(all_train_data)
 
     train_dataset = ZebraWritingDataset(train_samples, feature_cols, normalize, scaler,
-                                        data_dir=root_dir, augment=augment)
+                                        data_dir=root_dir, augmentation=augmentation)
     test_dataset = ZebraWritingDataset(test_samples, feature_cols, normalize, scaler,
-                                       data_dir=root_dir, augment=False)
+                                       data_dir=root_dir, augmentation=False)
     return train_dataset, test_dataset
 
 def collate_fn(batch):
@@ -455,11 +455,11 @@ def collate_fn(batch):
     return sequences_padded, labels, file_names
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0, augment=False):
+                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0, augmentation=False):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
-        data_dir=root_dir, pressure_threshold=pressure_threshold, augment=augment
+        data_dir=root_dir, pressure_threshold=pressure_threshold, augmentation=augmentation
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
