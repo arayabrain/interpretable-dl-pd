@@ -224,7 +224,8 @@ def run(args: DictConfig):
         seq_len=args.seq_len,
         segment_type=args.segment_type,
         data_dir=args.data_dir,
-        pressure_threshold=args.pressure_threshold
+        pressure_threshold=args.pressure_threshold,
+        augment=args.augment,
     )
 
     all_samples = full_ds.samples

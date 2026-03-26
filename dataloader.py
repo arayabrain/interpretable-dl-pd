@@ -29,14 +29,53 @@ MIN_MOUNTAIN_LEN = 10
 SMOOTH_WINDOW = 11
 SMOOTH_POLY = 2
 
+def jitter(x, sigma=0.01):
+    noise = np.random.normal(0, sigma, x.shape)
+    return x + noise
+
+def scaling(x, sigma=0.1):
+    factor = np.random.normal(1.0, sigma, (1, x.shape[1]))  # per feature
+    return x * factor
+
+def time_warp(x, sigma=0.2, knot=4):
+    from scipy.interpolate import CubicSpline
+
+    orig_steps = np.arange(x.shape[0])
+
+    # random smooth curve
+    random_warp = np.random.normal(loc=1.0, scale=sigma, size=(knot + 2,))
+    warp_steps = np.linspace(0, x.shape[0] - 1, num=knot + 2)
+
+    spline = CubicSpline(warp_steps, random_warp)
+    warp_curve = spline(orig_steps)
+
+    # cumulative to ensure monotonicity
+    warped_steps = np.cumsum(warp_curve)
+    warped_steps = (warped_steps / warped_steps[-1]) * (x.shape[0] - 1)
+
+    # interpolate
+    x_new = np.zeros_like(x)
+    for i in range(x.shape[1]):
+        x_new[:, i] = np.interp(orig_steps, warped_steps, x[:, i])
+
+    return x_new
+
 class ZebraWritingDataset(Dataset):
     def __init__(self, samples, feature_cols, normalize=True, scaler=None,
-                 data_dir=None):
+                 data_dir=None, augment=False):
         self.samples = samples
         self.feature_cols = feature_cols
         self.normalize = normalize
         self.scaler = scaler
         self.data_dir = data_dir
+
+        self.augment = augment
+        # probabilities for each augmentation
+        self.aug_probs = {
+                "jitter": 0.05,
+                "scaling": 0.1,
+                "time_warp": 0.2
+            }
 
     def __len__(self):
         return len(self.samples)
@@ -51,6 +90,15 @@ class ZebraWritingDataset(Dataset):
         if self.normalize and self.scaler is not None:
             x = self.scaler.transform(x)
         x = x[start_idx:end_idx]
+
+        # apply augmentation on train
+        if self.augment:
+            if np.random.rand() < self.aug_probs["jitter"]:
+                x = jitter(x)
+            if np.random.rand() < self.aug_probs["scaling"]:
+                x = scaling(x)
+            if np.random.rand() < self.aug_probs["time_warp"]:
+                x = time_warp(x)
         return (
             torch.tensor(x, dtype=torch.float32),
             torch.tensor(label, dtype=torch.long),
@@ -278,7 +326,7 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN, pressure_thres
 
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
-                                  data_dir=None, pressure_threshold=15.0):
+                                  data_dir=None, pressure_threshold=15.0, augment=False):
     # v1: include zeros
     # v2: skip zeros
     # v3: task-specific largest zero split
@@ -395,9 +443,9 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             scaler = StandardScaler().fit(all_train_data)
 
     train_dataset = ZebraWritingDataset(train_samples, feature_cols, normalize, scaler,
-                                        data_dir=root_dir)
+                                        data_dir=root_dir, augment=augment)
     test_dataset = ZebraWritingDataset(test_samples, feature_cols, normalize, scaler,
-                                       data_dir=root_dir)
+                                       data_dir=root_dir, augment=False)
     return train_dataset, test_dataset
 
 def collate_fn(batch):
@@ -407,11 +455,11 @@ def collate_fn(batch):
     return sequences_padded, labels, file_names
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0):
+                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0, augment=False):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
-        data_dir=root_dir, pressure_threshold=15.0,
+        data_dir=root_dir, pressure_threshold=pressure_threshold, augment=augment
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)

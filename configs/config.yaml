@@ -18,7 +18,7 @@ data_dir: './data' # save CTL/ PD/ folders with dataset csv files inside here
 seq_len: 200 # length of sequence for version 4 (fixed length sequencing)
 pressure_threshold: 20 # threshold for "zero pressure"
 bucket_batching: true
-
+augment: true
 
 # Training parameters
 num_classes: 2
