@@ -507,7 +507,11 @@ def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
         data_dir=root_dir, pressure_threshold=pressure_threshold, augmentation=augmentation
     )
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
+    # Only build train_loader if there are training samples (for eval purposes)
+    if len(train_dataset) > 0:
+        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
+    else:
+        train_loader = None
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
     return train_loader, test_loader
 
