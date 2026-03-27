@@ -220,7 +220,7 @@ def run(args: DictConfig):
         test_ratio=0.0,
         tasks=args.tasks,
         version=args.version,
-        min_len=10,
+        min_len=args.min_len,
         max_len=None,
         seq_len=args.seq_len,
         segment_type=args.segment_type,
