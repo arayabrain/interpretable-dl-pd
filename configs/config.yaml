@@ -19,7 +19,8 @@ eval_dir: './eval_data' # save eval dataset csv files here
 seq_len: 200 # length of sequence for version 4 (fixed length sequencing)
 pressure_threshold: 20 # threshold for "zero pressure"
 bucket_batching: true
-augmentation: true
+augmentation: false
+pad_type: zero # "zero", "replicate"
 
 # Training parameters
 num_classes: 2
@@ -32,6 +33,8 @@ lr: 0.0001
 test_ratio: 0.2
 epochs: 80
 
+masked_pooling: false
+
 save_mode: every_n # options: "best", "every_n", "both"
 save_every_n: 20
 
@@ -42,7 +45,7 @@ load_model: false
 
 n_folds: 1 # for kfold validation test
 
-device: cuda:1
+device: cuda:0
 use_wandb: false
 seed: 0
 
