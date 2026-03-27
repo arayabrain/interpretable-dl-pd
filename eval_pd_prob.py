@@ -31,7 +31,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True, help="Path to config.yaml")
     parser.add_argument("--model", required=True, help="Path to trained model .pth")
+    parser.add_argument("--data", required=True, help="Path to eval data directory")
     args = parser.parse_args()
+
+    eval_dir = args.data
 
     # Load config, data
     with open(args.config, "r") as f:
@@ -45,7 +48,7 @@ def main():
     feature_cols = cfg["features"]
 
     _, test_loader = get_dataloaders(
-        root_dir=cfg["eval_data"],
+        root_dir=eval_dir,
         feature_cols=feature_cols,
         batch_size=cfg["batch_size"],
         test_ratio=1, # use all data inside eval_data
@@ -55,8 +58,6 @@ def main():
         max_len=None,
         seq_len=cfg["seq_len"],
         segment_type=cfg["segment_type"],
-        ina_data=cfg["ina_data"],
-        ina_data_dir=cfg["ina_data_dir"],
     )
 
     print("Test samples:", len(test_loader.dataset))
@@ -94,23 +95,44 @@ def main():
     
     results = []
 
+    total_correct = 0
+    total_samples = 0
+
     with torch.no_grad():
-        for x, _, files in test_loader:
+        for x, y, files in test_loader:
             x = x.to(device)
+            y = y.to(device)
+
             outputs = model(x)
             probs = torch.softmax(outputs, dim=1)
-            pd_probs = probs[:, 1]  # class 1/PD
+            pd_probs = probs[:, 1]  # class 1, or PD
+
+            preds = torch.argmax(probs, dim=1)
+
+            # accumulate accuracy
+            total_correct += (preds == y).sum().item()
+            total_samples += y.size(0)
 
             for f, p in zip(files, pd_probs):
                 results.append((f, round(float(p), 3)))
 
+    # compute avg accuracy
+    avg_acc = total_correct / total_samples if total_samples > 0 else 0.0
+    print(f"Average PD probability: {avg_acc:.4f}")
+
 
     # Save csv
-    out_csv = os.path.basename(args.model).replace(".pth", "_pd_prob.csv")
+    os.makedirs("eval_results", exist_ok=True)
+    out_csv = os.path.join(
+        "eval_results",
+        os.path.basename(args.model).replace(".pth", "_pd_prob.csv")
+    )
 
     with open(out_csv, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["file", "PD_probability"])
+        writer.writerow(["Average_PD_Probability:", round(avg_acc, 4)])
+        writer.writerow([])
         writer.writerows(results)
 
     print("Saved:", out_csv)
