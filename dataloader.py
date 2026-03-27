@@ -1,5 +1,5 @@
 import torch
-from torch.utils.data import Dataset, DataLoader, BatchSampler
+from torch.utils.data import Dataset, DataLoader, BatchSampler, Sampler
 from torch.nn.utils.rnn import pad_sequence
 import torch.nn.functional as F
 import pandas as pd
@@ -7,6 +7,7 @@ import numpy as np
 import glob
 import os
 import re
+import random
 from sklearn.preprocessing import StandardScaler
 from scipy.signal import savgol_filter
 
@@ -93,7 +94,7 @@ class ZebraWritingDataset(Dataset):
         x = x[start_idx:end_idx]
 
         # apply augmentation on train
-        if self.augment:
+        if self.augmentation:
             #print("Applying augmentation...")
             augs = []
 
@@ -486,15 +487,17 @@ def pad_replicate(sequences):
         
     return torch.stack(sequences_padded), torch.stack(pads)
 
-# FIXME: temporarily specifying padding mode here, should be set in config and used in model.py as we
-PADDING_MODE = "zero" # "zero" or "replicate"
-
-def collate_fn(batch):
+def collate_fn(batch, pad_type="zero"):
     sequences, labels, file_names = zip(*batch)
-    # Zero padding
-    # sequences_padded = pad_sequence(sequences, batch_first=True, padding_value=0.0)
-    # Final value padding
-    sequences_padded, pads = pad_replicate(sequences)
+    if pad_type == "replicate":
+        # Final value padding
+        sequences_padded, pads = pad_replicate(sequences)
+    elif pad_type == "zero":
+        # Zero padding
+        sequences_padded = pad_sequence(sequences, batch_first=True, padding_value=0.0)
+        pads = None
+    else:
+        raise ValueError(f"Unknown pad_type: {pad_type}")
     labels = torch.tensor(labels, dtype=torch.long)
     return sequences_padded, labels, file_names, pads
 
@@ -509,17 +512,49 @@ def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
     return train_loader, test_loader
 
-import random
+
+class BucketBatchSampler(Sampler):
+    def __init__(self, dataset, batch_size, shuffle=True, noise=0.5, seed=0):
+        # dataset.samples から系列長を事前に計算して保持
+        self.lengths = [s[3] - s[2] for s in dataset.samples]
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.noise = noise
+        self.rng = random.Random(seed)
+
+    def __iter__(self):
+        indices = list(range(len(self.lengths)))
+        
+        if self.shuffle:
+            # 1. 呼び出される（エポックが始まる）たびに異なるノイズを付与してソート
+            noisy_lengths = [l + self.rng.gauss(0, l * self.noise) for l in self.lengths]
+            sorted_indices = sorted(indices, key=lambda i: noisy_lengths[i])
+            
+            # 2. バッチサイズごとにインデックスを分割（ここで似た長さ同士がまとまる）
+            batches = [
+                sorted_indices[i : i + self.batch_size] 
+                for i in range(0, len(sorted_indices), self.batch_size)
+            ]
+            
+            # 3. バッチ自体の順番をシャッフル（短い系列→長い系列の固定順序を防ぐ）
+            self.rng.shuffle(batches)
+            
+            return iter(batches)
+            
+        else:
+            # 評価時(shuffle=False)はノイズなし・完全な長さ順でバッチ化
+            sorted_indices = sorted(indices, key=lambda i: self.lengths[i])
+            batches = [
+                sorted_indices[i : i + self.batch_size] 
+                for i in range(0, len(sorted_indices), self.batch_size)
+            ]
+            return iter(batches)
+
+    def __len__(self):
+        # 総バッチ数を返す
+        return (len(self.lengths) + self.batch_size - 1) // self.batch_size
 
 def make_bucket_loader(dataset, batch_size, shuffle, collate_fn, noise=0.5, seed=0):
-    lengths = [s[3] - s[2] for s in dataset.samples]
-    
-    if shuffle:
-        rng = random.Random(seed)
-        noisy_lengths = [l + rng.gauss(0, l * noise) for l in lengths]
-        sorted_indices = sorted(range(len(lengths)), key=lambda i: noisy_lengths[i])
-    else:
-        sorted_indices = sorted(range(len(lengths)), key=lambda i: lengths[i])
-    
-    sampler = BatchSampler(sorted_indices, batch_size=batch_size, drop_last=False)
-    return DataLoader(dataset, batch_sampler=sampler, collate_fn=collate_fn)
+    # PyTorch組み込みのBatchSamplerの代わりに、カスタムしたBucketBatchSamplerを使う
+    batch_sampler = BucketBatchSampler(dataset, batch_size, shuffle, noise, seed)
+    return DataLoader(dataset, batch_sampler=batch_sampler, collate_fn=collate_fn)
