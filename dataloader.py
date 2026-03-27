@@ -121,56 +121,87 @@ class ZebraWritingDataset(Dataset):
         )
 
 def feature_name_flexibility(df):
-    # If csv data volumn starts with Press, use that as Pressure
-    if "Pressure" not in df.columns:
-        for col in df.columns:
-            if col.lower().startswith("press"):
-                df = df.rename(columns={col: "Pressure"})
-                break
-    return df
+    rename_map = {}
+
+    for col in df.columns:
+        col_lower = col.lower()
+
+        # Pressure
+        if col_lower.startswith("press"):
+            rename_map[col] = "Pressure"
+
+        # Accel
+        elif col_lower.startswith("accel"):
+            if col_lower.endswith("x"):
+                rename_map[col] = "AccelX"
+            elif col_lower.endswith("y"):
+                rename_map[col] = "AccelY"
+            elif col_lower.endswith("z"):
+                rename_map[col] = "AccelZ"
+
+        # Gyro
+        elif col_lower.startswith("gyro"):
+            if col_lower.endswith("x"):
+                rename_map[col] = "GyroX"
+            elif col_lower.endswith("y"):
+                rename_map[col] = "GyroY"
+            elif col_lower.endswith("z"):
+                rename_map[col] = "GyroZ"
+
+    return df.rename(columns=rename_map)
 
 def add_calc_features(df):
     # accel
-    if all(c in df.columns for c in ["AccelX", "AccelY", "AccelZ"]):
-        ax = df["AccelX"].values
-        ay = df["AccelY"].values
-        az = df["AccelZ"].values
+    ax = df["AccelX"].values if "AccelX" in df.columns else None
+    ay = df["AccelY"].values if "AccelY" in df.columns else None
+    az = df["AccelZ"].values if "AccelZ" in df.columns else None
 
-        # 9 AccelX*AccelY、10 AccelY*AccelZ 、11 AccelZ*AccelX
+    if ax is not None and ay is not None:
+        # 9 AccelX*AccelY
         df["AccelX_mul_AccelY"] = ax * ay
-        df["AccelY_mul_AccelZ"] = ay * az
-        df["AccelZ_mul_AccelX"] = az * ax
-
-        # 12 AccelX*AccelY*AccelZ
-        df["AccelXYZ_mul"] = ax * ay * az
-
         # pairwise magnitudes
         df["AccelXY"] = np.sqrt(ax**2 + ay**2)
+
+    if ay is not None and az is not None:
+        # 10 AccelY*AccelZ
+        df["AccelY_mul_AccelZ"] = ay * az
         df["AccelYZ"] = np.sqrt(ay**2 + az**2)
+
+    if az is not None and ax is not None:
+        # 11 AccelZ*AccelX
+        df["AccelZ_mul_AccelX"] = az * ax
         df["AccelXZ"] = np.sqrt(ax**2 + az**2)
 
+    if ax is not None and ay is not None and az is not None:
+        # 12 AccelX*AccelY*AccelZ
+        df["AccelXYZ_mul"] = ax * ay * az
         # 13 SQRT(AX^2 + AY^2 + AZ^2)
         df["AccelXYZ"] = np.sqrt(ax**2 + ay**2 + az**2)
 
     # gyro
-    if all(c in df.columns for c in ["GyroX", "GyroY", "GyroZ"]):
-        gx = df["GyroX"].values
-        gy = df["GyroY"].values
-        gz = df["GyroZ"].values
+    gx = df["GyroX"].values if "GyroX" in df.columns else None
+    gy = df["GyroY"].values if "GyroY" in df.columns else None
+    gz = df["GyroZ"].values if "GyroZ" in df.columns else None
 
-        # 14 GyroX*GyroY、15 GyrolY*GyroZ 、16 GyroZ*GyroX
+    if gx is not None and gy is not None:
+        # 14 GyroX*GyroY
         df["GyroX_mul_GyroY"] = gx * gy
-        df["GyroY_mul_GyroZ"] = gy * gz
-        df["GyroZ_mul_GyroX"] = gz * gx
-
-        # 17 GyroX*GyroY*GyroZ
-        df["GyroXYZ_mul"] = gx * gy * gz
-
-        # existing pairwise magnitudes
+        # pairwise magnitudes
         df["GyroXY"] = np.sqrt(gx**2 + gy**2)
+
+    if gy is not None and gz is not None:
+        # 15 GyroY*GyroZ
+        df["GyroY_mul_GyroZ"] = gy * gz
         df["GyroYZ"] = np.sqrt(gy**2 + gz**2)
+
+    if gz is not None and gx is not None:
+        # 16 GyroZ*GyroX
+        df["GyroZ_mul_GyroX"] = gz * gx
         df["GyroXZ"] = np.sqrt(gx**2 + gz**2)
 
+    if gx is not None and gy is not None and gz is not None:
+        # 17 GyroX*GyroY*GyroZ
+        df["GyroXYZ_mul"] = gx * gy * gz
         # 18 SQRT(GX^2 + GY^2 + GZ^2)
         df["GyroXYZ"] = np.sqrt(gx**2 + gy**2 + gz**2)
 
