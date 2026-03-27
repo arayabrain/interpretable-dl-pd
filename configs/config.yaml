@@ -23,8 +23,8 @@ bucket_batching: true
 
 # Training parameters
 num_classes: 2
-hid_dim: 256
-num_layers: 1
+hid_dim: 128
+num_layers: 2
 dropout: 0.4
 weight_decay: .01
 batch_size: 32
@@ -42,7 +42,7 @@ load_model: false
 
 n_folds: 1 # for kfold validation test
 
-device: cuda:0
+device: cuda:1
 use_wandb: false
 seed: 0
 

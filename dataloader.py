@@ -1,6 +1,7 @@
 import torch
 from torch.utils.data import Dataset, DataLoader, BatchSampler
 from torch.nn.utils.rnn import pad_sequence
+import torch.nn.functional as F
 import pandas as pd
 import numpy as np
 import glob
@@ -400,11 +401,39 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
                                        data_dir=root_dir)
     return train_dataset, test_dataset
 
+def pad_replicate(sequences):
+    """_summary_
+    Args:
+        sequences (list[torch.Tensor (seq_len, features)]): _description_
+    Returns:
+        sequences_padded (batch, seq_len, features): _description_
+        pads (batch, seq_len): 1 where padding, 0 where data
+    """
+    max_length = max(seq.shape[0] for seq in sequences)
+    
+    sequences_padded, pads = [], []
+    for seq in sequences:
+        pad_len = max_length - seq.shape[0]
+        pad = torch.zeros(max_length, dtype=torch.float32)
+        if pad_len > 0:
+            seq = F.pad(seq.T, (0, max_length - seq.shape[0]), "replicate").T
+            pad[-pad_len:] = 1.0
+        sequences_padded.append(seq)
+        pads.append(pad)
+        
+    return torch.stack(sequences_padded), torch.stack(pads)
+
+# FIXME: temporarily specifying padding mode here, should be set in config and used in model.py as we
+PADDING_MODE = "zero" # "zero" or "replicate"
+
 def collate_fn(batch):
     sequences, labels, file_names = zip(*batch)
-    sequences_padded = pad_sequence(sequences, batch_first=True, padding_value=0.0)
+    # Zero padding
+    # sequences_padded = pad_sequence(sequences, batch_first=True, padding_value=0.0)
+    # Final value padding
+    sequences_padded, pads = pad_replicate(sequences)
     labels = torch.tensor(labels, dtype=torch.long)
-    return sequences_padded, labels, file_names
+    return sequences_padded, labels, file_names, pads
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
                     version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0):

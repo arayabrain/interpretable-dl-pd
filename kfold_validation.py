@@ -126,13 +126,15 @@ def train_one_epoch(model, loader, optimizer, criterion, device):
 
     total_loss, correct, total = 0, 0, 0
 
-    for x, y, _ in loader:
-
-        x, y = x.to(device), y.to(device)
+    for x, y, _, pad in loader:
+        # np.save(f"train_batches/{str(ix).zfill(3)}", x.cpu().numpy())
+        # np.save("example", x.cpu().numpy())
+        # import sys; sys.exit()
+        x, y, pad = x.to(device), y.to(device), pad.to(device)
 
         optimizer.zero_grad()
 
-        outputs = model(x)
+        outputs = model(x, pad)
 
         loss = criterion(outputs, y)
 
@@ -142,6 +144,7 @@ def train_one_epoch(model, loader, optimizer, criterion, device):
         total_loss += loss.item() * y.size(0)
         correct += (outputs.argmax(1) == y).sum().item()
         total += y.size(0)
+    # import sys; sys.exit()
 
     return total_loss / total, correct / total
 
@@ -153,12 +156,11 @@ def evaluate(model, loader, criterion, device):
 
     total_loss, correct, total = 0, 0, 0
 
-    for x, y, _ in loader:
+    for x, y, _, pad in loader:
 
-        x, y = x.to(device), y.to(device)
+        x, y, pad = x.to(device), y.to(device), pad.to(device)
 
-        outputs = model(x)
-
+        outputs = model(x, pad)
         loss = criterion(outputs, y)
 
         total_loss += loss.item() * y.size(0)
