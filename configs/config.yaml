@@ -18,6 +18,7 @@ eval_dir: './eval_data' # save eval dataset csv files here
 
 seq_len: 200 # length of sequence for version 4 (fixed length sequencing)
 pressure_threshold: 20 # threshold for "zero pressure"
+min_len: 20
 bucket_batching: true
 augmentation: true
 
