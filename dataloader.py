@@ -29,7 +29,7 @@ MIN_MOUNTAIN_LEN = 10
 SMOOTH_WINDOW = 11
 SMOOTH_POLY = 2
 
-def jitter(x, sigma=0.01):
+def jitter(x, sigma=0.03):
     noise = np.random.normal(0, sigma, x.shape)
     return x + noise
 
@@ -37,7 +37,7 @@ def scaling(x, sigma=0.1):
     factor = np.random.normal(1.0, sigma, (1, x.shape[1]))  # per feature
     return x * factor
 
-def time_warp(x, sigma=0.2, knot=4):
+def time_warp(x, sigma=0.1, knot=4):
     from scipy.interpolate import CubicSpline
 
     orig_steps = np.arange(x.shape[0])
@@ -72,9 +72,9 @@ class ZebraWritingDataset(Dataset):
         self.augmentation = augmentation
         # probabilities for each augmentation
         self.aug_probs = {
-                "jitter": 0.05,
-                "scaling": 0.1,
-                "time_warp": 0.2
+                "jitter": 0.3,
+                "scaling": 0.3,
+                "time_warp": 0.3
             }
 
     def __len__(self):
@@ -92,13 +92,28 @@ class ZebraWritingDataset(Dataset):
         x = x[start_idx:end_idx]
 
         # apply augmentation on train
-        if self.augmentation:
+        if self.augment:
+            #print("Applying augmentation...")
+            augs = []
+
             if np.random.rand() < self.aug_probs["jitter"]:
-                x = jitter(x)
+                augs.append("jitter")
             if np.random.rand() < self.aug_probs["scaling"]:
-                x = scaling(x)
+                augs.append("scaling")
             if np.random.rand() < self.aug_probs["time_warp"]:
-                x = time_warp(x)
+                augs.append("time_warp")
+
+            # randomly choose 1 or 2 max, prevent all augs
+            np.random.shuffle(augs)
+            augs = augs[:2]
+
+            for aug in augs:
+                if aug == "jitter":
+                    x = jitter(x)
+                elif aug == "scaling":
+                    x = scaling(x)
+                elif aug == "time_warp":
+                    x = time_warp(x)
         return (
             torch.tensor(x, dtype=torch.float32),
             torch.tensor(label, dtype=torch.long),
