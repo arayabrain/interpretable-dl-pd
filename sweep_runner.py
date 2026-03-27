@@ -1,6 +1,6 @@
 import wandb
 from omegaconf import OmegaConf
-from kfold_validation import run
+from kfold_train_val import run
 
 def main():
     wandb.init()

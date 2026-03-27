@@ -108,7 +108,7 @@ def fit_scaler(samples, feature_cols):
     return scaler
 
 
-def make_dataset(samples, feature_cols, scaler, root_dir):
+def make_dataset(samples, feature_cols, scaler, root_dir, augmentation):
 
     return ZebraWritingDataset(
         samples,
@@ -116,6 +116,7 @@ def make_dataset(samples, feature_cols, scaler, root_dir):
         normalize=True,
         scaler=scaler,
         data_dir=root_dir,
+        augmentation=augmentation
     )
 
 
@@ -204,7 +205,7 @@ def run(args: DictConfig):
 
     #log_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    log_dir = os.path.join("outputs_kfold", timestamp)
+    log_dir = os.path.join("outputs", timestamp)
 
     debug_dir = os.path.join(log_dir, "debug_splits")
     os.makedirs(debug_dir, exist_ok=True)
@@ -228,7 +229,7 @@ def run(args: DictConfig):
         test_ratio=0.0,
         tasks=args.tasks,
         version=args.version,
-        min_len=10,
+        min_len=args.min_len,
         max_len=None,
         seq_len=args.seq_len,
         segment_type=args.segment_type,
@@ -369,9 +370,9 @@ def run(args: DictConfig):
 
         scaler = fit_scaler(train_samples, feature_cols)
 
-        train_ds = make_dataset(train_samples, feature_cols, scaler, args.data_dir)
-        val_ds = make_dataset(val_samples, feature_cols, scaler, args.data_dir)
-        test_ds = make_dataset(test_samples, feature_cols, scaler, args.data_dir)
+        train_ds = make_dataset(train_samples, feature_cols, scaler, args.data_dir, augmentation=args.augmentation)
+        val_ds = make_dataset(val_samples, feature_cols, scaler, args.data_dir, augmentation=False)
+        test_ds = make_dataset(test_samples, feature_cols, scaler, args.data_dir, augmentation=False)
 
         # Bucket batching of similar len sequences (padding improvement)
         collate_fn_ = partial(collate_fn, pad_type=args.pad_type)
@@ -434,7 +435,7 @@ def run(args: DictConfig):
 
                 every_n_path = os.path.join(
                     args.save_path,
-                    f"kfold_{args.train_name}_fold{fold+1}_epoch{epoch+1}.pth"
+                    f"{args.train_name}_fold{fold+1}_epoch{epoch+1}.pth"
                 )
 
                 torch.save(model.state_dict(), every_n_path)
@@ -455,7 +456,7 @@ def run(args: DictConfig):
 
                     best_model_path = os.path.join(
                         args.save_path,
-                        f"kfold_{args.train_name}_fold{fold+1}_epoch{epoch+1}_best.pth"
+                        f"{args.train_name}_fold{fold+1}_epoch{epoch+1}_best.pth"
                     )
 
                     torch.save(model.state_dict(), best_model_path)
@@ -468,36 +469,51 @@ def run(args: DictConfig):
                 "final_val_acc": val_acc
             })
 
+        results = {}
+
+        # Latest (every_n) model; already in memory at end of training
+        _, latest_test_acc = evaluate(model, test_loader, criterion, device)
+
+        results["latest_val_acc"] = val_acc  # val_acc from last epoch
+        results["latest_test_acc"] = latest_test_acc
+
+        # Best val model; reload from checkpoint
         if best_model_path is not None:
             model.load_state_dict(torch.load(best_model_path, map_location=device))
 
-        _, test_acc = evaluate(model, test_loader, criterion, device)
+            _, best_test_acc = evaluate(model, test_loader, criterion, device)
 
-        print(f"\nFold {fold+1} Test Acc: {test_acc:.4f}")
+            results["best_val_acc"] = best_val
+            results["best_test_acc"] = best_test_acc
+        else:
+            results["best_val_acc"] = None
+            results["best_test_acc"] = None
+
+        print(f"\nFold {fold+1}")
+        print(f"  Latest model → Val: {results['latest_val_acc']:.4f} | Test: {results['latest_test_acc']:.4f}")
+
+        if results["best_test_acc"] is not None:
+            print(f"  Best model   → Val: {results['best_val_acc']:.4f} | Test: {results['best_test_acc']:.4f}")
 
         summary.append({
             "fold": fold+1,
-            "val_acc": best_val,
-            "test_acc": test_acc
+            **results
         })
 
     # -----------------------------------------------------
     # FINAL SUMMARY
     # -----------------------------------------------------
 
-    val_scores = [s["val_acc"] for s in summary]
-    test_scores = [s["test_acc"] for s in summary]
-
-    print("\n" + "="*60)
-    print("FINAL SUMMARY")
-    print("="*60)
+    val_scores = [s["best_val_acc"] for s in summary if s["best_val_acc"] is not None]
+    test_scores = [s["best_test_acc"] for s in summary if s["best_test_acc"] is not None]
 
     for s in summary:
-        print(
-            f"Fold {s['fold']} | "
-            f"Val {s['val_acc']:.4f} | "
-            f"Test {s['test_acc']:.4f}"
+        latest_str = f"Latest → Val: {s['latest_val_acc']:.4f} | Test: {s['latest_test_acc']:.4f}"
+        best_str = (
+            f"Best → Val: {s['best_val_acc']:.4f} | Test: {s['best_test_acc']:.4f}"
+            if s["best_val_acc"] is not None else "Best → N/A"
         )
+        print(f"Fold {s['fold']} | {latest_str} | {best_str}")
 
     print("-"*40)
 
