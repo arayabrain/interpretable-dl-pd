@@ -1,5 +1,5 @@
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, BatchSampler
 from torch.nn.utils.rnn import pad_sequence
 import pandas as pd
 import numpy as np
@@ -113,17 +113,17 @@ def add_calc_features(df):
 
     return df
 
-def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200):
+def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200, pressure_threshold=15.0):
     # cut at pressure = 0, include zeros
     chunks = []
     i, n = 0, len(pressure)
-    while i < n and pressure[i] == 0:
+    while i < n and pressure[i] <= pressure_threshold:
         i += 1
     while i < n:
         start = i
-        while i < n and pressure[i] != 0:
+        while i < n and pressure[i] > pressure_threshold:
             i += 1
-        while i < n and pressure[i] == 0:
+        while i < n and pressure[i] <= pressure_threshold:
             i += 1
         end = i
 
@@ -142,7 +142,7 @@ def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200):
             chunks.append((start, end))
     return chunks
 
-def find_chunks_v2(pressure, min_len=None):
+def find_chunks_v2(pressure, min_len=None, pressure_threshold=15.0):
     # cut at pressure = 0, skip zeros
     chunks = []
     i, n = 0, len(pressure)
@@ -159,9 +159,9 @@ def find_chunks_v2(pressure, min_len=None):
             i += 1
     return chunks
 
-def get_chunks_indices(pressure, num_chunks):
+def get_chunks_indices(pressure, num_chunks, pressure_threshold=15.0):
     # cut by largest zero sequences, unique n per task (represents chars)
-    zero_mask = (pressure == 0)
+    zero_mask = (pressure <= pressure_threshold)
     zero_diff = np.diff(np.concatenate(([0], zero_mask.astype(int), [0])))
     starts = np.where(zero_diff == 1)[0]
     ends = np.where(zero_diff == -1)[0]
@@ -255,7 +255,7 @@ def split_mountain_for_dataloader(pressure):
 
     return rising, middle, falling
 
-def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
+def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN, pressure_threshold=15.0):
     mountains = []
     in_mountain = False
     start_idx = 0
@@ -278,7 +278,7 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
 
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
-                                  data_dir=None):
+                                  data_dir=None, pressure_threshold=15.0):
     # v1: include zeros
     # v2: skip zeros
     # v3: task-specific largest zero split
@@ -333,12 +333,12 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             pressure = df["Pressure"].values
 
             if version == 1:
-                chunks = find_chunks_v1(pressure, min_len)
+                chunks = find_chunks_v1(pressure, min_len,pressure_threshold=pressure_threshold)
             elif version == 2:
-                chunks = find_chunks_v2(pressure, min_len)
+                chunks = find_chunks_v2(pressure, min_len,pressure_threshold=pressure_threshold)
             elif version == 3:
-                num_chunks = compute_task_chunks(task, basename)
-                split_points = get_chunks_indices(pressure, num_chunks)
+                num_chunks = compute_task_chunks(task, os.path.basename(f))
+                split_points = get_chunks_indices(pressure, num_chunks,pressure_threshold=pressure_threshold)
                 chunks = [(split_points[i], split_points[i + 1]) for i in range(len(split_points) - 1)]
             elif version == 4:
                 x = df[feature_cols].values
@@ -348,7 +348,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
                     stride = seq_len // 2
                     chunks = [(i, i + seq_len) for i in range(0, len(x) - seq_len + 1, stride)]
             else:
-                mountains = extract_mountains_indices(pressure)
+                mountains = extract_mountains_indices(pressure,pressure_threshold=pressure_threshold)
                 for start, end in mountains:
                     mountain_pressure = pressure[start:end]
                     rising, middle, falling = split_mountain_for_dataloader(mountain_pressure)
@@ -407,12 +407,27 @@ def collate_fn(batch):
     return sequences_padded, labels, file_names
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising"):
+                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
-        data_dir=root_dir
+        data_dir=root_dir, pressure_threshold=15.0,
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
     return train_loader, test_loader
+
+import random
+
+def make_bucket_loader(dataset, batch_size, shuffle, collate_fn, noise=0.5, seed=0):
+    lengths = [s[3] - s[2] for s in dataset.samples]
+    
+    if shuffle:
+        rng = random.Random(seed)
+        noisy_lengths = [l + rng.gauss(0, l * noise) for l in lengths]
+        sorted_indices = sorted(range(len(lengths)), key=lambda i: noisy_lengths[i])
+    else:
+        sorted_indices = sorted(range(len(lengths)), key=lambda i: lengths[i])
+    
+    sampler = BatchSampler(sorted_indices, batch_size=batch_size, drop_last=False)
+    return DataLoader(dataset, batch_sampler=sampler, collate_fn=collate_fn)
