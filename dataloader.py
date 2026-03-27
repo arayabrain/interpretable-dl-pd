@@ -92,7 +92,7 @@ class ZebraWritingDataset(Dataset):
         x = x[start_idx:end_idx]
 
         # apply augmentation on train
-        if self.augment:
+        if self.augmentation:
             #print("Applying augmentation...")
             augs = []
 
@@ -127,7 +127,7 @@ def feature_name_flexibility(df):
         col_lower = col.lower()
 
         # Pressure
-        if col_lower.startswith("press"):
+        if col_lower.startswith("press") and "max" not in col_lower:
             rename_map[col] = "Pressure"
 
         # Accel
