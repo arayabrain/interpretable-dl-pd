@@ -93,7 +93,9 @@ def main():
     print("Loaded model:", args.model)
 
     
-    results = []
+    from collections import defaultdict
+
+    file_probs = defaultdict(list)
 
     total_correct = 0
     total_samples = 0
@@ -114,25 +116,24 @@ def main():
             total_samples += y.size(0)
 
             for f, p in zip(files, pd_probs):
-                results.append((f, round(float(p), 3)))
+                file_probs[f].append(float(p))
+    
+    results = []
+    for f, probs in file_probs.items():
+        avg_p = np.mean(probs)
+        results.append((f, round(avg_p, 3)))
 
     # compute avg accuracy
     avg_acc = total_correct / total_samples if total_samples > 0 else 0.0
     print(f"Average PD probability: {avg_acc:.4f}")
 
-
     # Save csv
-    os.makedirs("eval_results", exist_ok=True)
-    out_csv = os.path.join(
-        "eval_results",
-        os.path.basename(args.model).replace(".pth", "_pd_prob.csv")
-    )
+    out_csv = os.path.basename(args.model).replace(".pth", "_pd_prob.csv")
 
     with open(out_csv, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["file", "PD_probability"])
         writer.writerow(["Average_PD_Probability:", round(avg_acc, 4)])
-        writer.writerow([])
         writer.writerows(results)
 
     print("Saved:", out_csv)
