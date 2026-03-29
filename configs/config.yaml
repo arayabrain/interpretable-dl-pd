@@ -60,9 +60,25 @@ features:
   - AccelX
   - AccelY
   - AccelZ
+  - AccelX_mul_AccelY
+  - AccelY_mul_AccelZ
+  - AccelZ_mul_AccelX
+  - AccelXY
+  - AccelYZ
+  - AccelXZ
+  - AccelXYZ_mul
+  - AccelXYZ
   - GyroX
   - GyroY
   - GyroZ
+  - GyroX_mul_GyroY
+  - GyroY_mul_GyroZ
+  - GyroZ_mul_GyroX
+  - GyroXY
+  - GyroYZ
+  - GyroXZ
+  - GyroXYZ_mul
+  - GyroXYZ
 
 # Specifies hydra logging directory
 hydra:
