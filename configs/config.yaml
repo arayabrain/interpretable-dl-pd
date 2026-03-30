@@ -32,7 +32,7 @@ lr: 0.0001
 test_ratio: 0.2
 epochs: 80
 
-save_mode: every_n # options: "best", "every_n", "both"
+save_mode: both # options: "best", "every_n", "both"
 save_every_n: 20
 
 num_blocks: 2 # for ConvBlockClassifier
@@ -42,7 +42,7 @@ load_model: false
 
 n_folds: 5 # for kfold validation test
 
-device: cuda:0
+device: cuda
 use_wandb: false
 seed: 0
 

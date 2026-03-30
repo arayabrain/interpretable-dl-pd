@@ -185,7 +185,7 @@ def run(args: DictConfig):
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device(args.device if torch.cuda.is_available() else "cpu")
 
     feature_cols = list(args.features)
 
