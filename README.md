@@ -45,6 +45,30 @@ python kfold_train_val.py
 
 <br>
 
+## View training results
+
+```bash
+# Results are appended to the following:
+.
+├── outputs/
+│   └── <datetime of training>/ # Example: 2026-03-10_12-12-56/
+│       └── debug_splits/
+│           └── fold<n>_participants.csv # List of participants per fold
+│           └── test_participants.csv # List of test set participants
+│       └── config.yaml # Model config values
+│       └── <training run name>_summary.csv # Result val/test accuracies per each fold
+│   └── fold<n>/
+│       └── <Training log file> # Example: events.out.tfevents... (use for Tensorboard visualizations) 
+│   └── models/
+│       └── <model name>.pth # Example: ConvBlockClassifier_fold1_epoch5_best.pth
+```
+
+```bash
+# To view Tensorboard output:
+python -m tensorboard.main --logdir=outputs/
+```
+<br>
+
 ## Train model using WandB Sweep
 Note: This requires a Weights & Biases (wandb) account. 
 Run `wandb login` and paste the API key (from wandb.ai) before training.
@@ -74,30 +98,6 @@ Notes:
 - K-fold results (latest + best) are saved to CSV
 - Model saving follows save_mode in config
 
-<br>
-
-## View training results
-
-```bash
-# Results are appended to the following:
-.
-├── outputs/
-│   └── <datetime of training>/ # Example: 2026-03-10_12-12-56/
-│       └── debug_splits/
-│           └── fold<n>_participants.csv # List of participants per fold
-│           └── test_participants.csv # List of test set participants
-│       └── config.yaml # Model config values
-│       └── <training run name>_summary.csv # Result val/test accuracies per each fold
-├── fold<n>/
-│       └── <Training log file> # Example: events.out.tfevents... (use for Tensorboard visualizations) 
-├── saved_models/
-│   └── <model name>.pth # Example: ConvBlockClassifier_fold1_epoch5_best.pth
-```
-
-```bash
-# To view Tensorboard output:
-python -m tensorboard.main --logdir=outputs/
-```
 <br>
 
 ## Evaluate likelihood of PD per test sample
