@@ -97,8 +97,6 @@ def main():
 
     file_probs = defaultdict(list)
 
-    total_correct = 0
-    total_samples = 0
 
     with torch.no_grad():
         for x, y, files in test_loader:
@@ -111,10 +109,6 @@ def main():
 
             preds = torch.argmax(probs, dim=1)
 
-            # accumulate accuracy
-            total_correct += (preds == y).sum().item()
-            total_samples += y.size(0)
-
             for f, p in zip(files, pd_probs):
                 file_probs[f].append(float(p))
     
@@ -123,9 +117,11 @@ def main():
         avg_p = np.mean(probs)
         results.append((f, round(avg_p, 3)))
 
-    # compute avg accuracy
-    avg_acc = total_correct / total_samples if total_samples > 0 else 0.0
-    print(f"Average PD probability: {avg_acc:.4f}")
+    # folder level prob
+    file_avg_probs = [p for _, p in results]
+    folder_pd_prob = np.mean(file_avg_probs) if file_avg_probs else 0.0
+
+    print(f"Folder PD probability: {folder_pd_prob:.4f}")
 
     # Save csv
     out_csv = os.path.basename(args.model).replace(".pth", "_pd_prob.csv")
@@ -133,7 +129,7 @@ def main():
     with open(out_csv, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["file", "PD_probability"])
-        writer.writerow(["Average_PD_Probability:", round(avg_acc, 4)])
+        writer.writerow(["Folder_PD_Probability:", round(folder_pd_prob, 4)])
         writer.writerows(results)
 
     print("Saved:", out_csv)
