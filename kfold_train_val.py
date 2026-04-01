@@ -168,6 +168,25 @@ def evaluate(model, loader, criterion, device):
 
     return total_loss / total, correct / total
 
+class EarlyStopper:
+    def __init__(self, patience=10, min_delta=0.0):
+        self.patience = patience
+        self.min_delta = min_delta
+        self.counter = 0
+        self.best_val = -1
+
+    def step(self, val_acc) -> bool:
+        # ret true if training should stop
+        if val_acc > self.best_val + self.min_delta:
+            self.best_val = val_acc
+            self.counter = 0
+        else:
+            self.counter += 1
+        return self.counter >= self.patience
+
+    def reset(self):
+        self.counter = 0
+        self.best_val = -1
 
 # ---------------------------------------------------------
 # MAIN
@@ -395,6 +414,12 @@ def run(args: DictConfig):
         best_val = -1
         best_model_path = None
 
+        # Early stopping (one stopper per fold, for correct state reset)
+        early_stopper = EarlyStopper(
+            patience=args.early_stop_patience,
+            min_delta=args.early_stop_delta
+        ) if args.early_stopping else None
+
         writer = SummaryWriter(os.path.join(log_dir, f"fold_{fold+1}"))
 
         for epoch in range(args.epochs):
@@ -454,6 +479,14 @@ def run(args: DictConfig):
                     torch.save(model.state_dict(), best_model_path)
 
                     print(f"[best] New best model → {best_model_path}")
+            
+            if early_stopper is not None and early_stopper.step(val_acc):
+                print(
+                    f"Early stop, Fold {fold+1} | "
+                    f"No improvement for {args.early_stop_patience} epochs. "
+                    f"Stopping at epoch {epoch+1}."
+                )
+                break
 
         writer.close()
         if args.use_wandb:
@@ -488,7 +521,8 @@ def run(args: DictConfig):
             print(f"  Best model   → Val: {results['best_val_acc']:.4f} | Test: {results['best_test_acc']:.4f}")
 
         summary.append({
-            "fold": fold+1,
+            "fold": fold + 1,
+            "stopped_epoch": epoch + 1,   # tells you when each fold actually stopped
             **results
         })
 

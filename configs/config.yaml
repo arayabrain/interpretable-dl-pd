@@ -25,6 +25,7 @@ augmentation: true
 num_classes: 2
 hid_dim: 256
 num_layers: 1
+num_blocks: 2 # for ConvBlockClassifier
 dropout: 0.4
 weight_decay: .01
 batch_size: 32
@@ -35,14 +36,15 @@ epochs: 1
 save_mode: both # options: "best", "every_n", "both"
 save_every_n: 20
 
-num_blocks: 2 # for ConvBlockClassifier
-
-load_model: false
+# Early stopping
+early_stopping: true
+early_stop_patience: 15
+early_stop_delta: 0.001
 
 n_folds: 5 # for kfold validation test
 
 device: cuda:1
-use_wandb: false
+use_wandb: false # for WanB sweep
 seed: 0
 
 tasks: [1,2,4,5,6,7,8,9]
