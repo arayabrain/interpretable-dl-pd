@@ -1,8 +1,10 @@
 
-import os
+import os, sys
 import re
 from datetime import datetime
 from collections import defaultdict
+from functools import partial
+from termcolor import cprint
 
 import numpy as np
 import torch
@@ -75,6 +77,7 @@ def build_model(MODEL, feature_cols, HIDDEN_DIM, NUM_CLASSES, P_DROP, args):
             num_blocks=args.num_blocks,
             num_classes=NUM_CLASSES,
             p_drop=P_DROP,
+            masked_pooling=args.masked_pooling,
         )
 
     return MODEL_CLASSES[MODEL](
@@ -127,13 +130,17 @@ def train_one_epoch(model, loader, optimizer, criterion, device):
 
     total_loss, correct, total = 0, 0, 0
 
-    for x, y, _ in loader:
-
+    for ix, (x, y, _, pad) in enumerate(loader):
+        # np.save(f"train_batches/{str(ix).zfill(3)}", x.cpu().numpy())
+        # np.save("example", x.cpu().numpy())
+        # sys.exit()
         x, y = x.to(device), y.to(device)
+        if pad is not None:
+            pad = pad.to(device)
 
         optimizer.zero_grad()
 
-        outputs = model(x)
+        outputs = model(x, pad)
 
         loss = criterion(outputs, y)
 
@@ -143,6 +150,7 @@ def train_one_epoch(model, loader, optimizer, criterion, device):
         total_loss += loss.item() * y.size(0)
         correct += (outputs.argmax(1) == y).sum().item()
         total += y.size(0)
+    # sys.exit()
 
     return total_loss / total, correct / total
 
@@ -154,12 +162,13 @@ def evaluate(model, loader, criterion, device):
 
     total_loss, correct, total = 0, 0, 0
 
-    for x, y, _ in loader:
+    for x, y, _, pad in loader:
 
         x, y = x.to(device), y.to(device)
+        if pad is not None:
+            pad = pad.to(device)
 
-        outputs = model(x)
-
+        outputs = model(x, pad)
         loss = criterion(outputs, y)
 
         total_loss += loss.item() * y.size(0)
@@ -367,15 +376,15 @@ def run(args: DictConfig):
         test_ds = make_dataset(test_samples, feature_cols, scaler, args.data_dir, augmentation=False)
 
         # Bucket batching of similar len sequences (padding improvement)
+        collate_fn_ = partial(collate_fn, pad_type=args.pad_type)
         if args.bucket_batching:
-            train_loader = make_bucket_loader(train_ds, args.batch_size, shuffle=True,  collate_fn=collate_fn, seed=args.seed)
-            val_loader   = make_bucket_loader(val_ds,   args.batch_size, shuffle=False, collate_fn=collate_fn, seed=args.seed)
-            test_loader  = make_bucket_loader(test_ds,  args.batch_size, shuffle=False, collate_fn=collate_fn, seed=args.seed)
+            train_loader = make_bucket_loader(train_ds, args.batch_size, shuffle=True,  collate_fn=collate_fn_, seed=args.seed)
+            val_loader   = make_bucket_loader(val_ds,   args.batch_size, shuffle=False, collate_fn=collate_fn_, seed=args.seed)
+            test_loader  = make_bucket_loader(test_ds,  args.batch_size, shuffle=False, collate_fn=collate_fn_, seed=args.seed)
         else:
-            train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,  collate_fn=collate_fn)
-            val_loader   = DataLoader(val_ds,   batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
-            test_loader  = DataLoader(test_ds,  batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
-
+            train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,  collate_fn=collate_fn_)
+            val_loader   = DataLoader(val_ds,   batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn_)
+            test_loader  = DataLoader(test_ds,  batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn_)
         model = build_model(
             args.model,
             feature_cols,

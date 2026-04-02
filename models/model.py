@@ -171,8 +171,55 @@ class ConvBlock(nn.Module):
 
         return self.dropout(X)
 
+class MaskedAvgPooling1d(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+    def forward(self, x, pad):
+        """
+        Args:
+            x: (batch, channels, seq_len) - Conv層からの出力テンソル
+            pad: (batch, seq_len) - 0が有効データ、1がパディング領域を示すテンソル
+        Returns:
+            out: (batch, channels, 1) - nn.AdaptiveAvgPool1d(1) と同じ形状
+        """
+        mask = (1.0 - pad).unsqueeze(1)  # (batch, 1, seq_len)
+        
+        # 3. パディング領域の値を完全に0にリセットする
+        # （replicateパディング等で終端値が入っていても、これで計算から除外されます）
+        x_masked = x * mask  # (batch, channels, seq_len)
+        
+        # 4. 時間軸（seq_len方向、dim=2）で合計を計算
+        # x_sum の形状: (batch, channels)
+        x_sum = x_masked.sum(dim=2)  # (batch, channels)
+        
+        # 5. 各サンプルの実際の系列長（有効データの数）を計算
+        # lengths の形状: (batch, 1)
+        lengths = mask.sum(dim=2)  # (batch, 1)
+        
+        # ゼロ割り算（完全にパディングのみの異常データが来た場合など）を防ぐため、最小値を1に制限
+        lengths = torch.clamp(lengths, min=1.0)
+        
+        # 6. 平均を計算 (合計 ÷ 実際の系列長)
+        # out の形状: (batch, channels)
+        out = x_sum / lengths
+        
+        # 7. nn.AdaptiveAvgPool1d(1) と同じ出力形状 (batch, channels, 1) に合わせる
+        out = out.unsqueeze(2)
+        
+        return out
+
 class ConvBlockClassifier(nn.Module):
-    def __init__(self, input_dim, num_classes, hidden_dim=64, num_blocks=2, drop_mode="dropout", p_drop=0.1):
+    def __init__(
+        self,
+        input_dim,
+        num_classes,
+        hidden_dim=64,
+        num_blocks=2,
+        drop_mode="dropout",
+        p_drop=0.1,
+        masked_pooling=False,
+    ):
         super().__init__()
 
         self.blocks = nn.ModuleList([
@@ -180,7 +227,10 @@ class ConvBlockClassifier(nn.Module):
                       drop_mode=drop_mode, p_drop=p_drop) for i in range(num_blocks)
         ])
         
-        self.pool = nn.AdaptiveAvgPool1d(1)
+        if masked_pooling:
+            self.pool = MaskedAvgPooling1d()
+        else:
+            self.pool = nn.AdaptiveAvgPool1d(1)
         
         #MLP style classifier instead of a linear layer
         self.fc = nn.Sequential(
@@ -189,10 +239,10 @@ class ConvBlockClassifier(nn.Module):
             nn.Linear(hidden_dim // 2, num_classes)
         )
 
-    def forward(self, x):
-        # x: (batch, seq_len, input_dim)
+    def forward(self, x, pad):
+        # x: (batch, seq_len, input_dim), pad: (batch, seq_len)
         x = x.permute(0, 2, 1)
         for block in self.blocks:
             x = block(x)
-        x = self.pool(x).squeeze(-1)
-        return self.fc(x)
+        x = self.pool(x) if pad is None else self.pool(x, pad)
+        return self.fc(x.squeeze(-1))
