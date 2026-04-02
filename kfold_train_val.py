@@ -185,18 +185,19 @@ def run(args: DictConfig):
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device(args.device if torch.cuda.is_available() else "cpu")
 
     feature_cols = list(args.features)
 
     N_FOLDS = args.n_folds
     TEST_RATIO = args.test_ratio
 
-    os.makedirs(args.save_path, exist_ok=True)
 
     #log_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     log_dir = os.path.join("outputs", timestamp)
+    model_dir = os.path.join(log_dir, "models")
+    os.makedirs(model_dir, exist_ok=True)  
 
     debug_dir = os.path.join(log_dir, "debug_splits")
     os.makedirs(debug_dir, exist_ok=True)
@@ -425,7 +426,7 @@ def run(args: DictConfig):
             if args.save_mode in ("every_n", "both") and (epoch + 1) % args.save_every_n == 0:
 
                 every_n_path = os.path.join(
-                    args.save_path,
+                    model_dir,
                     f"{args.train_name}_fold{fold+1}_epoch{epoch+1}.pth"
                 )
 
@@ -446,7 +447,7 @@ def run(args: DictConfig):
                         os.remove(best_model_path)
 
                     best_model_path = os.path.join(
-                        args.save_path,
+                        model_dir,
                         f"{args.train_name}_fold{fold+1}_epoch{epoch+1}_best.pth"
                     )
 
