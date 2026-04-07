@@ -209,7 +209,12 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
     for i, p in enumerate(pressure):
         if not in_mountain and p > 0:
             in_mountain = True
+            # include preceding zero (start of mountain where pressure = 0)
+            j = i - 1
             start_idx = i
+            while j >= 0 and pressure[j] == 0:
+                start_idx = j
+                j -= 1
         elif in_mountain and p == 0:
             end_idx = i
             if end_idx - start_idx >= min_len:
