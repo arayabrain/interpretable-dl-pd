@@ -9,7 +9,6 @@ import os
 import re
 import random
 from sklearn.preprocessing import StandardScaler
-from scipy.signal import savgol_filter
 
 
 # for version 3 - 'chars' in tasks
@@ -28,8 +27,7 @@ MAX_ZERO_SEQ_LEN = 200 # cut long pressure=0 at end of file
 
 # for v5 mountains
 MIN_MOUNTAIN_LEN = 10
-SMOOTH_WINDOW = 11
-SMOOTH_POLY = 2
+
 
 def jitter(x, sigma=0.03):
     noise = np.random.normal(0, sigma, x.shape)
@@ -307,58 +305,62 @@ def compute_task_chunks(task, file_basename):
     else:
         return 10
 
+def moving_average(x, w):
+    out = np.empty(len(x), dtype=float) # create arr, same length as input pressure data
+    cumsum = 0.0 # running sum of averaging window
+    for i, v in enumerate(x):
+        cumsum += v
+        out[i] = cumsum / min(i + 1, w)
+        if i >= w: 
+            cumsum -= x[i - w]
+    return out
+
 def split_mountain_for_dataloader(pressure):
     n = len(pressure)
-    if n < 3:
-        return (0, 1), (1, 1), (1, n)
+    if n < 5:
+        return None
 
-    window = min(SMOOTH_WINDOW, n)
-    if window % 2 == 0:
-        window -= 1
+    # apply MA5 smoothing
+    fma5 = moving_average(x=pressure, w=5) 
 
-    window = max(3, window)
-    smoothed = savgol_filter(pressure, window_length=window, polyorder=SMOOTH_POLY)
-    diff = np.diff(smoothed)
-
-    # Rising
-    rising_end = 1
-    grace = 3  # allow small decreases
-    for i, d in enumerate(diff):
-        if d <= 0:
-            rising_end = min(i + grace + 1, n // 2)
+    # end of rising sequence (FMA5t > 0)
+    rising_end = n
+    for t in range(1, n):
+        if fma5[t] < fma5[t - 1]:
+            rising_end = t
             break
-    else:
-        rising_end = n // 2
 
-    # Falling
-    falling_start = n - 1
-    for i, d in enumerate(diff[::-1]):
-        if d >= 0:
-            falling_start = n - 1 - i
+    # scan backwards on RAW pressure, find start of falling sequence
+    falling_start = n
+    for t in range(n - 1, 0, -1):
+        if pressure[t] < pressure[t - 1]:
+            falling_start = t
             break
-    else:
-        falling_start = n // 2
 
-    # Middle
-    middle_start = rising_end
-    middle_end = falling_start
-    if middle_end < middle_start:
-        middle_end = middle_start
-    
-    rising = (0, rising_end)
-    middle = (middle_start, middle_end)
+    # prevent overlap due to MA vs raw calc inconsistency
+    if falling_start <= rising_end:
+        return None
+
+    rising  = (0, rising_end)
+    middle  = (rising_end, falling_start)
     falling = (falling_start, n)
 
     return rising, middle, falling
 
-def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN, pressure_threshold=15.0):
+def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
+    # inside csv, group "mountains" (example: [(start,end), (start,end)...])
     mountains = []
     in_mountain = False
     start_idx = 0
     for i, p in enumerate(pressure):
         if not in_mountain and p > 0:
             in_mountain = True
+            # include preceding zero (start of mountain where pressure = 0)
+            j = i - 1
             start_idx = i
+            while j >= 0 and pressure[j] == 0:
+                start_idx = j
+                j -= 1
         elif in_mountain and p == 0:
             end_idx = i
             if end_idx - start_idx >= min_len:
@@ -447,7 +449,10 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
                 mountains = extract_mountains_indices(pressure,pressure_threshold=pressure_threshold)
                 for start, end in mountains:
                     mountain_pressure = pressure[start:end]
-                    rising, middle, falling = split_mountain_for_dataloader(mountain_pressure)
+                    result = split_mountain_for_dataloader(mountain_pressure)
+                    if result is None:
+                        continue
+                    rising, middle, falling = result
                     seg_map = {"rising": rising, "middle": middle, "falling": falling}
                     seg_start, seg_end = seg_map[segment_type]
                     seg_start_global = max(0, start + seg_start - 1)
