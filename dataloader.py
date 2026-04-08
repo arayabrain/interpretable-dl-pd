@@ -164,9 +164,9 @@ def moving_average(x, w):
     cumsum = 0.0 # running sum of averaging window
     for i, v in enumerate(x):
         cumsum += v
-        out[i] = cumsum / min(i + 1, w)
         if i >= w: 
             cumsum -= x[i - w]
+        out[i] = cumsum / min(i + 1, w)
     return out
 
 def split_mountain_for_dataloader(pressure):
@@ -187,7 +187,7 @@ def split_mountain_for_dataloader(pressure):
     # scan backwards on RAW pressure, find start of falling sequence
     falling_start = n
     for t in range(n - 1, 0, -1):
-        if pressure[t] < pressure[t - 1]:
+        if pressure[t] > pressure[t - 1]:
             falling_start = t
             break
 
