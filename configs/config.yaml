@@ -3,7 +3,8 @@ version: 1
 # 1: sequence at all pressure=0, include zeros
 # 2: sequence at all pressure=0, cut all zeros
 # 3: sequence at largest n pressure=0, n = chars in task
-# 4: sequence 'rising', 'middle' or 'falling' pressure part
+# 4: sequence evenly at length=seq_len (default 200)
+# 5: sequence 'rising', 'middle' or 'falling' pressure part
 
 segment_type: rising
 # set to 'rising', 'middle', or 'falling' (for version 4)
@@ -38,7 +39,7 @@ masked_pooling: true
 save_mode: both # options: "best", "every_n", "both"
 save_every_n: 20
 
-load_model: false
+load_model: false # deprecated fot kfold train
 
 n_folds: 5 # for kfold validation test
 
