@@ -113,10 +113,10 @@ for task_id in tasks:
     correct = 0
     total = 0
     with torch.no_grad():
-        for x_batch, y_batch in task_loader:
+        for x_batch, y_batch, _, pads in task_loader:
             x_batch = x_batch.to(device).float()
             y_batch = y_batch.to(device).long()
-            outputs = model(x_batch)
+            outputs = model(x_batch, pads)
             _, preds = torch.max(outputs, dim=1)
             correct += (preds == y_batch).sum().item()
             total += y_batch.size(0)
