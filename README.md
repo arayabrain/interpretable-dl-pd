@@ -60,7 +60,7 @@ The experiment supports multiple data segmentation strategies based on the press
 
 The segmentation method can be selected via the configuration file.
 
-## Setup
+## Setup for Running Code
 
 ### Create environment (anaconda)
 
