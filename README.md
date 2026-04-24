@@ -23,25 +23,20 @@ This repository contains the code for an interpretable deep learning framework f
 
 The dataset consists of CSV files, with one file per participant–task pair. Each file is a time-series table where rows represent timesteps and columns represent features.
 
-Raw signals (recorded from the pen):
+For the experiment, both the original signals from the CSV files and derived values (e.g., pairwise combinations such as products and magnitudes) were used:
 
-- Pressure
-- Angle
-- AccelX, AccelY, AccelZ
-- GyroX, GyroY, GyroZ
-
-Derived features (computed from raw signals):
-
-- AccelX_mul_AccelY
-- AccelY_mul_AccelZ
-- AccelZ_mul_AccelX
-- AccelXY, AccelYZ, AccelXZ
-- AccelXYZ_mul, AccelXYZ
-- GyroX_mul_GyroY
-- GyroY_mul_GyroZ
-- GyroZ_mul_GyroX
-- GyroXY, GyroYZ, GyroXZ
-- GyroXYZ_mul, GyroXYZ
+| Category        | Type                | Features |
+|----------------|---------------------|----------|
+| Raw            | Pressure      | Pressure |
+| Raw            | Angle      | Angle |
+| Raw            | Acceleration       | AccelX, AccelY, AccelZ |
+| Raw            | Gyro           | GyroX, GyroY, GyroZ |
+| Derived (Accel)| Pairwise products   | AccelX_mul_AccelY, AccelY_mul_AccelZ, AccelZ_mul_AccelX |
+| Derived (Accel)| Pairwise magnitudes| AccelXY, AccelYZ, AccelXZ |
+| Derived (Accel)| Combined            | AccelXYZ_mul, AccelXYZ |
+| Derived (Gyro) | Pairwise products   | GyroX_mul_GyroY, GyroY_mul_GyroZ, GyroZ_mul_GyroX |
+| Derived (Gyro) | Pairwise magnitudes| GyroXY, GyroYZ, GyroXZ |
+| Derived (Gyro) | Combined            | GyroXYZ_mul, GyroXYZ |
 
 ### Segmentation of Data:
 
