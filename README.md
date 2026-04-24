@@ -19,7 +19,7 @@ This repository contains the code for an interpretable deep learning framework f
 
 ## Data
 
-### Data Description:
+### Data description:
 
 The dataset consists of CSV files, with one file per participant–task pair. Each file is a time-series table where rows represent timesteps and columns represent features.
 
@@ -38,7 +38,7 @@ For the experiment, both the original signals from the CSV files and derived val
 | Derived (Gyro) | Pairwise magnitudes| GyroXY, GyroYZ, GyroXZ |
 | Derived (Gyro) | Combined            | GyroXYZ_mul, GyroXYZ |
 
-### Segmentation of Data:
+### Segmentation of data:
 
 The experiment supports multiple data segmentation strategies based on the pressure signal. The following options are available:
 
@@ -60,9 +60,11 @@ The experiment supports multiple data segmentation strategies based on the press
 
 The segmentation method can be selected via the configuration file.
 
-## Setup for Running Code
+<br>
 
-### Create environment (anaconda)
+## Setup for running code
+
+### Create environment ([Anaconda](https://www.anaconda.com/download) installation required)
 
 ```bash
 conda create -n env-name python=3.10
