@@ -1,3 +1,30 @@
+"""
+dataloader.py
+
+Data loading pipeline for the pen-sensor dataset used to
+classify Parkinson's Disease (PD) vs. healthy control (CTL) participants from
+handwriting time-series.
+ 
+High-level flow:
+1. Walk a directory of per-task CSV files, infer participant class (PD / CTL) and
+   task number from file names
+2. Slice each file into semantically meaningful sub-sequences ("chunks") using one
+   of five versioned strategies (v1–v5), set in config file
+3. Fit a StandardScaler (train split only), then normalise both splits
+4. Optionally apply on-the-fly data augmentation (jitter, scaling, time-warp) during
+   training to improve generalisation.
+5. Return PyTorch Dataset / DataLoader objects ready for training.
+ 
+Chunk versioning:
+v1 – Keep zero-pressure rows; split on consecutive zeros (includes inter-stroke gaps).
+v2 – Skip zero-pressure rows; each non-zero run becomes one chunk.
+v3 – Task-aware split: divide file into exactly N chunks using the N-1 longest
+     zero-sequences (N represents the number of characters written in that task).
+v4 – Fixed-length sliding window of `seq_len` rows with 50 % stride overlap.
+v5 – "Mountain" decomposition: each pen-down event is treated as a pressure
+     mountain (rise → plateau → fall) and only one phase is kept per sample.
+"""
+
 import torch
 from torch.utils.data import Dataset, DataLoader, BatchSampler, Sampler
 from torch.nn.utils.rnn import pad_sequence
@@ -11,7 +38,9 @@ import random
 from sklearn.preprocessing import StandardScaler
 
 
-# for version 3 - 'chars' in tasks
+# Maps task ID → expected number of characters (only used in v3 chunking).
+# Tasks 6-9 are handled separately because character count depends on
+# participant number (early participants wrote 17-character strings).
 TASK_CHUNKS = {
     1: 10,
     2: 10,
@@ -23,12 +52,14 @@ TASK_CHUNKS = {
     9: 17
 }
 
-MAX_ZERO_SEQ_LEN = 200 # cut long pressure=0 at end of file
+# Trim long pressure=0 segments at the end of files at length of 200
+MAX_ZERO_SEQ_LEN = 200
 
-# for v5 mountains
+# Minimum number of rows required for a "mountain" segment to be included (v5).
 MIN_MOUNTAIN_LEN = 10
 
 
+# Augmentation helpers: jitter, scaling, time warp
 def jitter(x, sigma=0.03):
     noise = np.random.normal(0, sigma, x.shape)
     return x + noise
@@ -61,6 +92,24 @@ def time_warp(x, sigma=0.1, knot=4):
     return x_new
 
 class ZebraWritingDataset(Dataset):
+    """PyTorch Dataset for the pen-sensor writing data.
+ 
+    Each sample is a time-series segment extracted from one CSV
+    file, together with a binary label (0 = CTL, 1 = PD).
+ 
+    Args:
+        samples (list[tuple]): Each entry is ``(path, label, start_idx, end_idx)``
+            where *path* is the CSV file path, *label* is 0/1, and the indices
+            define the row slice to load from that file.
+        feature_cols (list[str]): Column names to include as input features.
+        normalize (bool): If True, apply the fitted *scaler* to the raw values.
+        scaler (StandardScaler | None): Fitted scaler (should be fit on training
+            data only and shared with the validation/test sets).
+        data_dir (str | None): Root directory of the dataset.
+        augmentation (bool): If True, randomly apply jitter / scaling / time-warp
+            augmentation at item load time.
+    """
+ 
     def __init__(self, samples, feature_cols, normalize=True, scaler=None,
                  data_dir=None, augmentation=False):
         self.samples = samples
@@ -81,19 +130,31 @@ class ZebraWritingDataset(Dataset):
         return len(self.samples)
 
     def __getitem__(self, idx):
+        """Load, normalise, and optionally augment one time-series segment.
+ 
+        Returns:
+            tuple:
+                - x (torch.Tensor): Float32 tensor of shape (T, F).
+                - label (torch.Tensor): Scalar int64 class label.
+                - filename (str): Base filename of the source CSV (useful for
+                  debugging / per-file evaluation).
+        """
         path, label, start_idx, end_idx = self.samples[idx]
 
+        # Load raw CSV and standardise column names / add derived features
         df = pd.read_csv(path)
-        df = feature_name_flexibility(df)
-        df = add_calc_features(df)
+        df = feature_name_flexibility(df) # normalise inconsistent column names
+        df = add_calc_features(df)        # append magnitude / product features
+        
         x = df[self.feature_cols].values.astype(np.float32)
+        
+        # Apply scaler
         if self.normalize and self.scaler is not None:
             x = self.scaler.transform(x)
         x = x[start_idx:end_idx]
 
-        # apply augmentation on train
+        # Apply augmentation on train
         if self.augmentation:
-            #print("Applying augmentation...")
             augs = []
 
             if np.random.rand() < self.aug_probs["jitter"]:
@@ -103,7 +164,7 @@ class ZebraWritingDataset(Dataset):
             if np.random.rand() < self.aug_probs["time_warp"]:
                 augs.append("time_warp")
 
-            # randomly choose 1 or 2 max, prevent all augs
+            # Randomly choose 1 or 2 max, prevent all augmentations from applying at once
             np.random.shuffle(augs)
             augs = augs[:2]
 
@@ -121,6 +182,20 @@ class ZebraWritingDataset(Dataset):
         )
 
 def feature_name_flexibility(df):
+    """Different recording sessions / devices may use slightly different column
+    headers (e.g. "pressure", "Pressure", "Press").  This function maps them
+    all to a consistent set.
+ 
+    Canonical names produced:
+        Pressure, AccelX, AccelY, AccelZ, GyroX, GyroY, GyroZ
+ 
+    Args:
+        df (pd.DataFrame): Raw DataFrame loaded from a CSV file.
+ 
+    Returns:
+        pd.DataFrame: DataFrame with renamed columns (in-place modification via
+            ``pd.DataFrame.rename``; original df is not mutated).
+    """
     rename_map = {}
 
     for col in df.columns:
@@ -151,6 +226,21 @@ def feature_name_flexibility(df):
     return df.rename(columns=rename_map)
 
 def add_calc_features(df):
+    """Append pairwise-product and magnitude features for accel and gyro axes.
+ 
+    Features added (if all three axes of each sensor are available):
+        Accel: AccelX*AccelY, AccelXY, AccelY*AccelZ, AccelYZ,
+               AccelZ*AccelX, AccelXZ, AccelXYZ_mul, AccelXYZ
+        Gyro:  GyroX*GyroY,  GyroXY,  GyroY*GyroZ,  GyroYZ,
+               GyroZ*GyroX,  GyroXZ,  GyroXYZ_mul,  GyroXYZ
+ 
+    Args:
+        df (pd.DataFrame): DataFrame with canonical column names (after calling
+            :func:`feature_name_flexibility`).
+ 
+    Returns:
+        pd.DataFrame: The same DataFrame with additional columns appended.
+    """
     # accel
     ax = df["AccelX"].values if "AccelX" in df.columns else None
     ay = df["AccelY"].values if "AccelY" in df.columns else None
@@ -208,6 +298,17 @@ def add_calc_features(df):
     return df
 
 def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200, pressure_threshold=15.0):
+    """Split a pressure sequence into chunks at pen-lift (pressure=0) events (v1 strategy).
+ 
+    Args:
+        pressure (np.ndarray): 1-D array of raw pressure values.
+        min_len (int | None): Minimum chunk length; shorter chunks are discarded.
+        max_zero_seq_len (int): Maximum number of trailing zeros to retain.
+        pressure_threshold (float): Rows ≤ this value are treated as "pen up".
+ 
+    Returns:
+        list[tuple[int, int]]: List of (start, end) row-index pairs (end exclusive).
+    """
     # cut at pressure = 0, include zeros
     chunks = []
     i, n = 0, len(pressure)
@@ -231,12 +332,26 @@ def find_chunks_v1(pressure, min_len=None, max_zero_seq_len=200, pressure_thresh
                     break
             if zero_count > max_zero_seq_len:
                 end -= (zero_count - max_zero_seq_len)
-
+        
+        # Discard too-short sequences
         if min_len is None or (end - start) >= min_len:
             chunks.append((start, end))
     return chunks
 
 def find_chunks_v2(pressure, min_len=None, pressure_threshold=15.0):
+    """Split a pressure sequence into chunks, skipping all zero-pressure rows (v2).
+    Unlike v1, only the pen-down (pressure > 0) segments are returned.  This gives purely
+    "active writing" windows with no silence padding.
+ 
+    Args:
+        pressure (np.ndarray): 1-D array of raw pressure values.
+        min_len (int | None): Minimum chunk length; shorter chunks are discarded.
+        pressure_threshold (float): Rows ≤ this value are treated as "pen up"
+            (currently unused in v2 — zeros are detected as pressure == 0).
+ 
+    Returns:
+        list[tuple[int, int]]: (start, end) pairs for each active segment.
+    """
     # cut at pressure = 0, skip zeros
     chunks = []
     i, n = 0, len(pressure)
@@ -254,6 +369,22 @@ def find_chunks_v2(pressure, min_len=None, pressure_threshold=15.0):
     return chunks
 
 def get_chunks_indices(pressure, num_chunks, pressure_threshold=15.0):
+    """Compute split points that divide a file into 'num_chunks' parts (v3).
+    
+    'num_chunks' represents the number of expected characters per writing task.
+    This mimics the natural pause between written characters, giving one chunk per character.
+ 
+    The trailing silence of the last chunk is capped at ``MAX_ZERO_SEQ_LEN``.
+ 
+    Args:
+        pressure (np.ndarray): 1-D pressure array.
+        num_chunks (int): Desired number of output chunks (= number of characters).
+        pressure_threshold (float): Values ≤ this are treated as silence.
+ 
+    Returns:
+        list[int]: Sorted boundary indices (length = num_chunks + 1).
+            Consecutive pairs ``[i], [i+1]`` define each chunk's row range.
+    """
     # cut by largest zero sequences, unique n per task (represents chars)
     zero_mask = (pressure <= pressure_threshold)
     zero_diff = np.diff(np.concatenate(([0], zero_mask.astype(int), [0])))
@@ -290,6 +421,20 @@ def get_chunks_indices(pressure, num_chunks, pressure_threshold=15.0):
     return split_points
 
 def compute_task_chunks(task, file_basename):
+    """Return the expected number of characters (chunks) for a given task / file.
+ 
+    Tasks 1, 2, 4, 5 have fixed character counts.  For tasks 6–9 the count
+    depends on which participant group wrote the file: participants 1–12 wrote
+    17-character strings, later participants wrote 10-character strings.
+ 
+    Args:
+        task (int): Task identifier.
+        file_basename (str): Filename (e.g. "PD07_task6.csv") used to infer
+            participant number for tasks 6–9.
+ 
+    Returns:
+        int: Number of chunks to produce for this file.
+    """
     # for v3, return chunk count (# of chars)
     if task not in (6,7,8,9):
         return {1:10, 2:10, 4:4, 5:5}.get(task, 1)
@@ -306,6 +451,15 @@ def compute_task_chunks(task, file_basename):
         return 10
 
 def moving_average(x, w):
+    """Compute a simple moving average of window size w.
+ 
+    Args:
+        x (array-like): 1-D input sequence.
+        w (int): Window size.
+ 
+    Returns:
+        np.ndarray: Smoothed array of the same length as *x*.
+    """
     out = np.empty(len(x), dtype=float) # create arr, same length as input pressure data
     cumsum = 0.0 # running sum of averaging window
     for i, v in enumerate(x):
@@ -316,6 +470,25 @@ def moving_average(x, w):
     return out
 
 def split_mountain_for_dataloader(pressure):
+    """Partition a single stroke "mountain" into rising, middle, and falling phases.
+ 
+    Strategy:
+      - **Rising** phase: rows up to the first point where the MA-5 decreases
+        (the smoothed signal stops climbing).
+      - **Falling** phase: rows from the last point where raw pressure *increases*
+        (the raw signal starts its final descent) to the end.
+      - **Middle** phase: everything between rising and falling.
+
+    Args:
+        pressure (np.ndarray): 1-D pressure values for *one* mountain segment
+            (already sliced from the full file).
+ 
+    Returns:
+        tuple[tuple, tuple, tuple] | None:
+            ``((rise_start, rise_end), (mid_start, mid_end), (fall_start, fall_end))``
+            as local indices into *pressure*, or ``None`` if the split is invalid
+            (overlap between phases, or sequence too short).
+    """
     n = len(pressure)
     if n < 5:
         return None
@@ -348,6 +521,16 @@ def split_mountain_for_dataloader(pressure):
     return rising, middle, falling
 
 def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
+    """Find all "mountain" segments within a full pressure sequence.
+    A mountain is a contiguous region where pressure > 0.
+ 
+    Args:
+        pressure (np.ndarray): Full 1-D pressure array for a file.
+        min_len (int): Mountains shorter than this are discarded.
+ 
+    Returns:
+        list[tuple[int, int]]: (start, end) global row indices for each mountain.
+    """
     # inside csv, group "mountains" (example: [(start,end), (start,end)...])
     mountains = []
     in_mountain = False
@@ -377,11 +560,35 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
                                   data_dir=None, pressure_threshold=15.0, augmentation=False):
-    # v1: include zeros
-    # v2: skip zeros
-    # v3: task-specific largest zero split
-    # v4: fixed seqlen (200 default)
-    # v5: rising/middle/falling (set one in config)
+    """Walk root_dir and build train/test :class:`ZebraWritingDataset` objects.
+ 
+    This discovers all CSV files, slices them into chunks according to the chosen
+    sequencing version, fits a :class:`StandardScaler` on the training split, and returns two
+    :class:`ZebraWritingDataset` instances.
+ 
+    Args:
+        root_dir (str): Root directory to search for ``*.csv`` files recursively.
+        feature_cols (list[str]): Column names to use as model input features.
+        normalize (bool): Whether to standardise features with a fitted scaler.
+        test_ratio (float): Fraction of files (by count) held out for testing.
+        tasks (list[int] | None): If set, only files matching these task numbers
+            are included; ``None`` includes all tasks.
+        version (int): Chunking strategy (1–5); see module docstring.
+        min_len (int | None): Minimum chunk length; shorter chunks are dropped.
+        max_len (int | None): Maximum chunk length; very long chunks are split
+            (v1/v2/v3 only; ignored for v4/v5).
+        seq_len (int): Window size for the sliding-window strategy (v4 only).
+        segment_type (str): Which mountain phase to keep — ``"rising"``,
+            ``"middle"``, or ``"falling"`` (v5 only).
+        data_dir (str | None): Passed through to :class:`ZebraWritingDataset`
+            (informational; not used for file lookup — *root_dir* is used instead).
+        pressure_threshold (float): Values <= this are treated as pen-up / silence.
+        augmentation (bool): Enable augmentation for the training set.
+ 
+    Returns:
+        tuple[:class:`ZebraWritingDataset`, :class:`ZebraWritingDataset`]:
+            ``(train_dataset, test_dataset)``.
+    """
     assert version in (1, 2, 3, 4, 5), "version must be 1,2,3,4,5"
     if tasks is not None:
         tasks = set(int(t) for t in tasks)
@@ -389,7 +596,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
     label_map = {"CTL": 0, "PD": 1}
     all_file_samples = []
 
-    # search data folder for all csvs, decide class based on filename
+    # Discover all CSV files and extract metadata from filename
     for root, dirs, files in os.walk(root_dir):
         for file in files:
             if not file.lower().endswith(".csv"):
@@ -416,13 +623,24 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
 
             all_file_samples.append((f, label_id, task))
 
-    # split, files level
+    # split train test, file level
     np.random.shuffle(all_file_samples)
     split_idx = int(len(all_file_samples) * (1 - test_ratio))
     train_files = all_file_samples[:split_idx]
     test_files = all_file_samples[split_idx:]
 
     def generate_chunk_samples(file_list):
+        """Convert a list of (file, label, task) tuples into sequence samples.
+ 
+        For each file, the chosen chunking strategy is applied to produce a list
+        of ``(path, label, start_idx, end_idx)`` entries.
+ 
+        Args:
+            file_list (list[tuple]): Output of the file-discovery step above.
+ 
+        Returns:
+            list[tuple]: sequence samples suitable for :class:`ZebraWritingDataset`.
+        """
         samples = []
         for f, label_id, task in file_list:
             df = pd.read_csv(f)
@@ -430,6 +648,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
 
             pressure = df["Pressure"].values
 
+            # Apply seqence extraction based on sequencing version 
             if version == 1:
                 chunks = find_chunks_v1(pressure, min_len,pressure_threshold=pressure_threshold)
             elif version == 2:
@@ -481,7 +700,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
     train_samples = generate_chunk_samples(train_files)
     test_samples = generate_chunk_samples(test_files)
 
-    #fit scaler on train only
+    # Fit scaler on training data only to prevent data leakage
     scaler = None
     if normalize and len(train_samples) > 0:
         all_train_data = []
@@ -502,12 +721,19 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
     return train_dataset, test_dataset
 
 def pad_replicate(sequences):
-    """_summary_
+    """Pad a batch of variable-length sequences by replicating the final value.
+    Instead of zero-padding (which introduces an artificial "silence" signal),
+    this strategy extends each sequence by repeating its last timestep.
+ 
     Args:
-        sequences (list[torch.Tensor (seq_len, features)]): _description_
+        sequences (list[torch.Tensor]): Each tensor has shape ``(T_i, F)`` where
+            T_i may differ across the batch.
+ 
     Returns:
-        sequences_padded (batch, seq_len, features): _description_
-        pads (batch, seq_len): 1 where padding, 0 where data
+        tuple:
+            - **sequences_padded** (torch.Tensor): Shape ``(B, T_max, F)``.
+            - **pads** (torch.Tensor): Boolean mask of shape ``(B, T_max)``
+              where 1 indicates a padded (non-real) timestep.
     """
     max_length = max(seq.shape[0] for seq in sequences)
     
@@ -524,6 +750,23 @@ def pad_replicate(sequences):
     return torch.stack(sequences_padded), torch.stack(pads)
 
 def collate_fn(batch, pad_type="zero"):
+    """Collate a list of dataset items into a padded batch tensor so that variable-length
+    sequences can be stacked into a single tensor.
+ 
+    Args:
+        batch (list[tuple]): Each element is ``(x, label, filename)`` from
+            :meth:`ZebraWritingDataset.__getitem__`.
+        pad_type (str): Padding strategy — ``"zero"`` (pad with 0.0) or
+            ``"replicate"`` (repeat the last real timestep).
+ 
+    Returns:
+        tuple:
+            - **sequences_padded** (torch.Tensor): ``(B, T_max, F)``
+            - **labels** (torch.Tensor): ``(B,)`` int64
+            - **file_names** (tuple[str]): Source filenames for traceability.
+            - **pads** (torch.Tensor | None): Pad mask ``(B, T_max)`` — only
+              returned for ``pad_type="replicate"``; ``None`` for zero padding.
+    """
     sequences, labels, file_names = zip(*batch)
     if pad_type == "replicate":
         # Final value padding
@@ -544,6 +787,28 @@ def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
         data_dir=root_dir, pressure_threshold=pressure_threshold, augmentation=augmentation
     )
+    """Build datasets and wrap in DataLoaders.
+ 
+    Args:
+        root_dir (str): Root directory containing the CSV files.
+        feature_cols (list[str]): Feature column names.
+        batch_size (int): Number of samples per mini-batch.
+        normalize (bool): Whether to z-score normalise features.
+        test_ratio (float): Fraction of files held out for the test set.
+        tasks (list[int]): Task filter (empty list or ``[]`` = all tasks).
+        version (int): Chunking strategy (1–5).
+        min_len (int | None): Minimum chunk length.
+        max_len (int | None): Maximum chunk length (triggers sub-division).
+        seq_len (int): Sliding-window length for v4.
+        segment_type (str): Mountain phase for v5 (``"rising"``/``"middle"``/``"falling"``).
+        pressure_threshold (float): Silence threshold.
+        augmentation (bool): Enable augmentation on the training loader.
+ 
+    Returns:
+        tuple[:class:`DataLoader` | None, :class:`DataLoader`]:
+            ``(train_loader, test_loader)``.  *train_loader* is ``None`` when
+            the training split is empty (e.g. ``test_ratio=1.0``).
+    """
     # Only build train_loader if there are training samples (for eval purposes)
     if len(train_dataset) > 0:
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
@@ -554,6 +819,18 @@ def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_
 
 
 class BucketBatchSampler(Sampler):
+    """A batch sampler that groups sequences of similar length into the same batch.
+ 
+    Args:
+        dataset (:class:`ZebraWritingDataset`): Dataset whose samples have
+            ``(path, label, start, end)`` entries.
+        batch_size (int): Number of samples per batch.
+        shuffle (bool): If True, add length noise and shuffle batch order (for
+            training).  If False, sort deterministically by true length (for eval).
+        noise (float): Std-dev of the noise relative to sequence length
+            (e.g. 0.5 = 50 % of the true length).
+        seed (int): Random seed for reproducibility.
+    """
     def __init__(self, dataset, batch_size, shuffle=True, noise=0.5, seed=0):
         # dataset.samples から系列長を事前に計算して保持
         self.lengths = [s[3] - s[2] for s in dataset.samples]

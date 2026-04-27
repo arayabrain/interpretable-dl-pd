@@ -1,3 +1,23 @@
+"""
+kfold_train_val.py
+
+Training script for the Parkinson's Disease classifier using pen-sensor data.
+ 
+Orchestrates k-fold cross-validation over participant-level splits to ensure
+that no participant appears in both the training and validation/test sets.
+ 
+Workflow overview:
+1. Config values are loaded
+2. Data discovery: All chunk-level samples are produced by
+   function `dataloader.split_dataset_all_zero_chunks`
+3. Participant-level split: samples are grouped by participant ID, then
+   participants are stratified by class (PD / CTL) and shuffled before a
+   fixed test set and N train/val folds are created.
+4. K-fold loop: for each fold a fresh model is trained, the best
+   checkpoint (by validation accuracy) and/or periodic checkpoints are saved,
+   and both validation and test accuracy are reported.
+5. Summary: fold results are aggregated and saved as a CSV.
+"""
 
 import os, sys
 import re
