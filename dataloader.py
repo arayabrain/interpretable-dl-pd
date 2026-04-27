@@ -15,7 +15,7 @@ High-level flow:
    training to improve generalisation.
 5. Return PyTorch Dataset / DataLoader objects ready for training.
  
-Chunk versioning:
+Sequencing versions:
 v1 – Keep zero-pressure rows; split on consecutive zeros (includes inter-stroke gaps).
 v2 – Skip zero-pressure rows; each non-zero run becomes one chunk.
 v3 – Task-aware split: divide file into exactly N chunks using the N-1 longest
