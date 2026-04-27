@@ -7,7 +7,7 @@ This repository contains the code for an interpretable deep learning framework f
 
 1. CNN with stroke-level segmentation achieved high classification accuracy for PD detection
 2. Pen pressure and pen angle were the most discriminative features, confirmed by both Integrated Gradients and Occlusion analysis
-3. The rising phase of pen pressure (stroke initiation) was the single most important physiological marker, consistent with akinesia in PD
+3. According to attribution score analysis via integrated gradients and occlusion, falling phase of pen pressure (stroke release) was the most informative feature
 4. Spatial constraint tasks (writing between parallel lines) yielded the highest discriminant accuracy
 5. The framework provides clinician-interpretable insights, supporting digital handwriting as a scalable tool for PD screening and monitoring
 
