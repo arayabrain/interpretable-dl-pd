@@ -50,9 +50,14 @@ The experiment supports multiple data segmentation strategies based on the press
 
   <img src="docs/images/image-2.png" width="600">
 
+- Character count sequencing - per writing task, determine n written characters, and divide the file by n largest pressure=0 spaces
+
+  <img src="docs/images/image-5.png" width="600">
+
 - Consistent length sequencing (default length of 200)
 
   <img src="docs/images/image-3.png" width="600">
+  
 
 - Stroke Phase sequencing (rising, horizontal, falling pressure sections)
 
