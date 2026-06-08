@@ -42,24 +42,24 @@ For the experiment, both the original signals from the CSV files and derived val
 
 The experiment supports multiple data segmentation strategies based on the pressure signal. The following options are available:
 
-- Stroke level sequencing at `pressure=0` - keep zeroes following strokes (most effective)
+- Stroke-level segmentation at `pressure=0` - keep zeroes following strokes (most effective)
   
   <img src="docs/images/image-1.png" width="600">
 
-- Stroke level sequencing at `pressure=0` - remove zeros between strokes
+- Stroke-level segmentation at `pressure=0` - remove zeros between strokes
 
   <img src="docs/images/image-2.png" width="600">
 
-- Character count sequencing - per writing task, determine n written characters, and divide the file by n largest pressure=0 spaces
+- Word-level segmentation - per writing task, determine n written characters, and divide the file by n largest pressure=0 spaces
 
   <img src="docs/images/image-5.png" width="600">
 
-- Consistent length sequencing (default length of 200)
+- Fixed-length segmentation (default length of 200)
 
   <img src="docs/images/image-3.png" width="600">
   
 
-- Stroke Phase sequencing (rising, horizontal, falling pressure sections)
+- Stroke Phase segmentation (rising, horizontal, falling pressure sections)
 
   <img src="docs/images/image-4.png" width="600">
 
