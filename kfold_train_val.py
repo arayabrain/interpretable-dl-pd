@@ -1,3 +1,23 @@
+"""
+kfold_train_val.py
+
+Training script for the Parkinson's Disease classifier using pen-sensor data.
+ 
+Orchestrates k-fold cross-validation over participant-level splits to ensure
+that no participant appears in both the training and validation/test sets.
+ 
+Workflow overview:
+1. Config values are loaded
+2. Data discovery: All sequence samples are produced by
+   function `dataloader.split_dataset_all_zero_chunks`
+3. Participant-level split: samples are grouped by participant ID, then
+   participants are stratified by class (PD / CTL) and shuffled before a
+   fixed test set and N train/val folds are created.
+4. K-fold loop: for each fold a fresh model is trained, the best
+   checkpoint (by validation accuracy) and/or periodic checkpoints are saved,
+   and both validation and test accuracy are reported.
+5. Summary: fold results are aggregated and saved as a CSV.
+"""
 
 import os, sys
 import re
@@ -45,6 +65,16 @@ from models import (
 # ---------------------------------------------------------
 
 def get_participant_id(path):
+    """Extract participant ID from a CSV file path.
+    Participant IDs are embedded in the filename as ``PD<num>`` or
+    ``CTL<num>`` (e.g. ``"PD07_task2.csv"`` → ``"PD7"``).
+ 
+    Args:
+        path (str): Full or relative path to a CSV file.
+ 
+    Returns:
+        str: Participant ID string (e.g. ``"PD7"`` or ``"CTL12"``).
+    """
     fname = os.path.basename(path)
     m = re.match(r"(PD|CTL)(\d+)", fname)
     if not m:
@@ -57,7 +87,23 @@ def get_participant_id(path):
 # ---------------------------------------------------------
 
 def build_model(MODEL, feature_cols, HIDDEN_DIM, NUM_CLASSES, P_DROP, args):
-
+    """Instantiate a classifier model by name.
+    Args:
+        MODEL (str): Architecture name — must be one of the keys in
+            ``MODEL_CLASSES``.
+        feature_cols (list[str]): Input feature names; used to set ``input_dim``.
+        HIDDEN_DIM (int): Hidden / channel dimensionality for recurrent / conv layers.
+        NUM_CLASSES (int): Number of output classes (2 for PD vs CTL).
+        P_DROP (float): Dropout probability.
+        args (DictConfig): Full Hydra config, used for architecture-specific
+            hyper-parameters.
+ 
+    Returns:
+        nn.Module: Randomly initialised model ready to be moved to a device.
+ 
+    Raises:
+        ValueError: If *MODEL* is not a recognised architecture name.
+    """
     MODEL_CLASSES = {
         "LSTMClassifier": LSTMClassifier,
         "LSTMAttentionClassifier": LSTMAttentionClassifier,
@@ -92,7 +138,17 @@ def build_model(MODEL, feature_cols, HIDDEN_DIM, NUM_CLASSES, P_DROP, args):
 # ---------------------------------------------------------
 
 def fit_scaler(samples, feature_cols):
+    """Fit a sklearn.preprocessing.StandardScaler on a set of samples.
+    
+    Args:
+        samples (list[tuple]): sequence samples — each is
+            ``(path, label, start_idx, end_idx)``.
+        feature_cols (list[str]): Feature column names to include.
 
+    Returns:
+        StandardScaler: Fitted scaler ready to be passed to
+            :class:`~dataloader.ZebraWritingDataset`.
+    """
     all_data = []
 
     for path, _, start, end in samples:
@@ -109,7 +165,18 @@ def fit_scaler(samples, feature_cols):
 
 
 def make_dataset(samples, feature_cols, scaler, root_dir, augmentation):
-
+    """Wrap sequence samples in a dataloader.ZebraWritingDataset class.
+ 
+    Args:
+        samples (list[tuple]): sequence ``(path, label, start, end)`` entries.
+        feature_cols (list[str]): Feature column names.
+        scaler (StandardScaler): Fitted scaler (from :func:`fit_scaler`).
+        root_dir (str): Root data directory (stored in the dataset for reference).
+        augmentation (bool): Whether to enable data augmentation at load time.
+ 
+    Returns:
+        :class:`~dataloader.ZebraWritingDataset`: Ready-to-use dataset object.
+    """
     return ZebraWritingDataset(
         samples,
         feature_cols,
@@ -125,7 +192,18 @@ def make_dataset(samples, feature_cols, scaler, root_dir, augmentation):
 # ---------------------------------------------------------
 
 def train_one_epoch(model, loader, optimizer, criterion, device):
-
+    """Run one full pass over the loader and update model weights.
+ 
+    Args:
+        model (nn.Module): The classifier to train.
+        loader (DataLoader): Training data loader.
+        optimizer (torch.optim.Optimizer): Gradient-based optimiser.
+        criterion (nn.Module): Loss function.
+        device (torch.device): Device to move tensors to.
+ 
+    Returns:
+        tuple[float, float]: ``(mean_loss, accuracy)`` over the whole epoch.
+    """
     model.train()
 
     total_loss, correct, total = 0, 0, 0
@@ -157,7 +235,17 @@ def train_one_epoch(model, loader, optimizer, criterion, device):
 
 @torch.no_grad()
 def evaluate(model, loader, criterion, device):
-
+    """Evaluate the model on loader.
+ 
+    Args:
+        model (nn.Module): Model to evaluate (should already be on *device*).
+        loader (DataLoader): Validation or test data loader.
+        criterion (nn.Module): Loss function.
+        device (torch.device): Device to move tensors to.
+ 
+    Returns:
+        tuple[float, float]: ``(mean_loss, accuracy)`` over the whole loader.
+    """
     model.eval()
 
     total_loss, correct, total = 0, 0, 0
@@ -184,6 +272,22 @@ def evaluate(model, loader, criterion, device):
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def run(args: DictConfig):
+    """Top-level training routine. 
+    This function implements the full participant-stratified k-fold
+    cross-validation loop:
+ 
+    1. Optionally init a Weights & Biases run for running and tracking sweeps.
+    2. Discover all sequence samples from the dataset directory.
+    3. Group samples by participant, then stratify into a fixed held-out test
+       set plus N train/val folds.
+    4. For each fold: build data loaders, train a fresh model, checkpoint the
+       best validation model, and evaluate on the test set.
+    5. Print and save a per-fold summary CSV.
+ 
+    Args:
+        args (DictConfig): Hydra config injected at call time.  See
+            ``configs/config.yaml`` for available keys.
+    """
 
     if args.use_wandb:
         wandb.init(
