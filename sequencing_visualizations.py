@@ -17,12 +17,12 @@ DATA_ROOT = "./data"
 
 CONFIG = {
 
-    # which versions to actually run
-    # v1: per stroke
-    # v2: per stroke (cut pen lift time)
-    # v3: per char/shape
-    # v4: per len 200
-    # v5: per rising/horizontal/falling pressure
+    # which versions to run
+    # v1: stroke-level segmentation
+    # v2: stroke-level segmentation (cut pen lift time)
+    # v3: word-level segmentation
+    # v4: fixed length segmentation
+    # v5: phase (rising/horizontal/falling) segmentation
     "versions_to_run": [1, 2, 3, 4, 5],
 
     # limit files saved per task folder (None = all)
