@@ -218,3 +218,17 @@ python analyze_features.py
 ```bash
 python task_rank.py
 ```
+<br>
+
+## Create sequencing method visualizations
+
+The script `sequencing_visualizations.py` generates example plots demonstrating the five sequencing methods implemented in the project.
+
+- Run:
+
+```bash
+python sequencing_visualizations.py
+```
+
+- Example visualizations for all five sequencing methods will be generated and saved to the output directory `sequencing_plots`.
+- These plots can be used to compare the behavior and resulting sequence order of each method.
