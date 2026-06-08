@@ -65,6 +65,8 @@ The experiment supports multiple data segmentation strategies based on the press
 
 The segmentation method can be selected via the configuration file.
 
+Note: The above plots were created using the script `sequencing_visualizations.py`, described in further detail in the section of this document titled "Create sequencing method visualizations".
+
 <br>
 
 ## Setup for running code
@@ -222,7 +224,7 @@ python task_rank.py
 
 ## Create sequencing method visualizations
 
-The script `sequencing_visualizations.py` generates example plots demonstrating the five sequencing methods implemented in the project.
+The script `sequencing_visualizations.py` generates example plots demonstrating the five sequencing methods implemented in the project, described in the "Overview" section of this document under "Segmentation of data".
 
 - Run:
 
