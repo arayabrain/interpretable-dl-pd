@@ -39,8 +39,8 @@ REMOVE_ZERO_PADDING = True # whether to remove zero-padding steps at the end of 
 
 # path to model to analyze res from
 MODEL = "ConvBlockClassifier_v1_256_epoch200" # "ConvBlockClassifier_v3_d4_hd256_epoch150"
-model_path = f"saved_models/{MODEL}.pth"
-config_path = f"outputs/{MODEL}/config.yaml"
+model_path = f"../../saved_models/{MODEL}.pth"
+config_path = f"../../outputs/{MODEL}/config.yaml"
 
 
 def attr_temporal_agg(attr: torch.Tensor): # attr: ( t, d=20 )
@@ -129,7 +129,7 @@ class IGAccumulatorForSplitMountains:
         ax.set_xticks(x + width, short_feature_cols, rotation=45)
         ax.legend(loc='upper right', ncols=3)
         filename = f"overall_averaged_correct_mountains_{len(split_agg_ig['rising'])}"
-        fig.savefig(join(paths["overall"], f"{filename}.jpg"), dpi=300)
+        fig.savefig(join(paths["overall"], f"{filename}.tiff"), dpi=300)
         plt.close()
         
         with open(join(paths["overall"], f"{filename}_data.csv"), "w") as f:
@@ -330,7 +330,7 @@ with torch.no_grad():
                 axes[-1].set_xlabel("Sequence Step", fontsize=12)
                 plt.tight_layout()
                 save_dir_full = paths[f"with_labels_{status}"]
-                plt.savefig(join(save_dir_full, f"per_sample_with_labels_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
+                plt.savefig(join(save_dir_full, f"per_sample_with_labels_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.tiff"), dpi=300)
                 plt.close()
 
                 # average IG per feature (sample)
@@ -349,7 +349,7 @@ with torch.no_grad():
                 plt.xticks(rotation=45)
                 plt.tight_layout()
                 save_dir_avg = paths[f"averaged_{status}"]
-                plt.savefig(join(save_dir_avg, f"per_sample_averaged_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.jpg"), dpi=300)
+                plt.savefig(join(save_dir_avg, f"per_sample_averaged_{status}_{class_map[label]}_{filename}_sample_{sample_idx}.tiff"), dpi=300)
                 plt.close()
 
             sample_idx += 1
@@ -373,7 +373,7 @@ plt.title(
 )
 plt.xticks(rotation=45)
 plt.tight_layout()
-plt.savefig(join(paths["overall"], f"overall_averaged_correct_all_{len(all_sample_agg_ig)}.jpg"), dpi=300)
+plt.savefig(join(paths["overall"], f"overall_averaged_correct_all_{len(all_sample_agg_ig)}.tiff"), dpi=300)
 plt.close()
 
 # per-class averages
@@ -393,7 +393,7 @@ for cls in [0, 1]:
         )
         plt.xticks(rotation=45)
         plt.tight_layout()
-        plt.savefig(join(paths["overall"], f"overall_averaged_correct_{class_map[cls]}_{len(classwise_igs[cls])}.jpg"), dpi=300)
+        plt.savefig(join(paths["overall"], f"overall_averaged_correct_{class_map[cls]}_{len(classwise_igs[cls])}.tiff"), dpi=300)
         plt.close()
         
 # features v tasks attribution matrix
@@ -416,7 +416,7 @@ ax.set_ylabel("Task")
 ax.set_title(f"Average {ATTRIBUTION} per Feature vs Task")
 cbar = ax.figure.colorbar(im, ax=ax)
 cbar.ax.set_ylabel("Attribution", rotation=-90, va="bottom")
-fig.savefig(join(paths["overall"], f"overall_averaged_correct_feature_vs_task_matrix_{len(all_sample_agg_ig)}.jpg"), dpi=300)
+fig.savefig(join(paths["overall"], f"overall_averaged_correct_feature_vs_task_matrix_{len(all_sample_agg_ig)}.tiff"), dpi=300)
 plt.close()
 
 df = pd.DataFrame(

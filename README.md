@@ -198,39 +198,50 @@ python eval_pd_prob.py --data <evaluation data folder> --config <model_config>.y
 
 ## Create attribution (IG, Occlusion) plots
 
-- First, place the model weights (.pth) and corresponding config.yaml to somewhere, then edit `MODEL`, `model_path`, and `config_path` in `analyze_features.py` to point to the model you want to analyze.
+- Find the script `analyze_features.py` inside the folder `plots/main`.
+- Place the model weights (.pth) and corresponding config.yaml to somewhere, then edit `MODEL`, `model_path`, and `config_path` in `analyze_features.py` to point to the model you want to analyze.
 - Also edit the parameter `ATTRIBUTION` to switch between Integrated Gradients (IG) and Occlusion. Explanation for other parameters are in the code comments.
 
-- Then run:
+- Run:
 
 ```bash
+cd plots/main
 python analyze_features.py
 ```
 
-- Plots will be saved in `attribution_plots/IG/` or `attribution_plots/Occlusion/`.
+- Plots will be saved in `plots/main/attribution_plots/IG/` or `plots/main/attribution_plots/Occlusion/`.
 
 <br>
 
 ## Create task rank plot
+
+- Find the script `task_rank.py` inside the folder `plots/main`.
 
 - Edit `model_path` and `config_path` in `task_rank.py` to point to the model you want to analyze.
 
 - Then run:
 
 ```bash
+cd plots/main
 python task_rank.py
 ```
+
+Task rank plot `task_accuracies_plot.png` will be saved inside `plots/main/task_rank_results` folder.
+
 <br>
 
 ## Create sequencing method visualizations
 
-The script `sequencing_visualizations.py` generates example plots demonstrating the five sequencing methods implemented in the project, described in the "Overview" section of this document under "Segmentation of data".
+- Find the script `sequencing_visualizations.py` inside the folder `plots/supplementary`.
+
+- `sequencing_visualizations.py` generates example plots demonstrating the five sequencing methods implemented in the project, described in the "Overview" section of this document under "Segmentation of data".
 
 - Run:
 
 ```bash
+cd plots/supplementary
 python sequencing_visualizations.py
 ```
 
-- Example visualizations for all five sequencing methods will be generated and saved to the output directory `sequencing_plots`.
+- Example visualizations for all five sequencing methods will be generated and saved to the output directory `plots/supplementary/sequencing_plots`.
 - These plots can be used to compare the behavior and resulting sequence order of each method.

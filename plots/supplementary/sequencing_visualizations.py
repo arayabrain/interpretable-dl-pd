@@ -13,9 +13,12 @@ from scipy.signal import savgol_filter
 OUT_DIR = "./sequencing_plots" # plots saved here
 
 # Folder containing CSV files
-DATA_ROOT = "./data"
+DATA_ROOT = "../../data"
 
 CONFIG = {
+
+    # Format for plt saving - for lighter performance, set to jpg.
+    "save_format": "tiff", # tiff, jpg, png
 
     # which versions to run
     # v1: stroke-level segmentation
@@ -52,7 +55,7 @@ SMOOTH_WINDOW = 11
 SMOOTH_POLY = 2
 
 
-def plot_chunks(pressure, chunks, save_path, title):
+def plot_chunks(pressure, chunks, save_path, title, version=None):
 
     plt.figure(figsize=(12, 4))
 
@@ -72,10 +75,15 @@ def plot_chunks(pressure, chunks, save_path, title):
         else:
             label = None
 
+        if version == 4:
+            color = colors[0]  # same blue for all fixed-length chunks
+        else:
+            color = colors[i % len(colors)]
+
         plt.plot(
             range(s, e),
             pressure[s:e],
-            color=colors[i % len(colors)],
+            color=color,
             label=label
         )
 
@@ -97,17 +105,18 @@ def plot_chunks(pressure, chunks, save_path, title):
     plt.xlabel("Timestep")
     plt.ylabel("Pressure")
 
-    plt.legend(
-        loc="upper right",
-        fontsize=7,
-        ncol=2
-    )
+    if version != 4:
+        plt.legend(
+            loc="upper right",
+            fontsize=7,
+            ncol=2
+        )
 
     plt.tight_layout()
 
     plt.savefig(
         save_path,
-        dpi=150,
+        dpi=300,
         bbox_inches="tight"
     )
 
@@ -344,7 +353,7 @@ def plot_rmf_sequence(pressure, mountains_splits, save_path, title):
     plt.ylabel("Pressure")
     plt.legend()
     plt.tight_layout()
-    plt.savefig(save_path, dpi=150)
+    plt.savefig(save_path, dpi=300)
     plt.close()
 
 
@@ -457,7 +466,10 @@ def visualize():
 
                 save_path = os.path.join(
                     save_dir,
-                    basename.replace(".csv",".png")
+                    basename.replace(
+                        ".csv",
+                        f'.{CONFIG["save_format"]}'
+                    )
                 )
 
                 plot_rmf_sequence(
@@ -481,14 +493,18 @@ def visualize():
 
             save_path = os.path.join(
                 save_dir,
-                basename.replace(".csv",".png")
+                basename.replace(
+                    ".csv",
+                    f'.{CONFIG["save_format"]}'
+                )
             )
 
             plot_chunks(
                 pressure,
                 chunks,
                 save_path,
-                f"{basename} v{version}"
+                f"{basename} v{version}",
+                version=version
             )
 
             output_counts[key] = count + 1
