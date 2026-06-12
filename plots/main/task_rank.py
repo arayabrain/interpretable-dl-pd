@@ -17,11 +17,19 @@ from models import ConvBlockClassifier
 from dataloader import get_dataloaders, ZebraWritingDataset
 from dataloader import collate_fn
 
+# output directory
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+OUTPUT_DIR = os.path.join(SCRIPT_DIR, "task_rank_results")
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+# output files
+results_csv = os.path.join(OUTPUT_DIR, "task_accuracies.csv")
+files_csv = os.path.join(OUTPUT_DIR, "task_files.csv")
+plot_img = os.path.join(OUTPUT_DIR, "task_accuracies_plot.tiff")
+
 # set to model and corresponding config
 model_path = '/path/to/model.pth'
 config_path = '/path/to/model/config.yaml'
-# name of output file
-results_csv = 'task_accuracies.csv'
 
 with open(config_path, "r") as file:
     config = yaml.safe_load(file)
@@ -132,7 +140,6 @@ df_results.to_csv(results_csv, index=False)
 print(f"Saved results to {results_csv}")
 
 # save file list csv
-files_csv = "task_files.csv"
 df_files = pd.DataFrame(files_per_task)
 df_files.to_csv(files_csv, index=False)
 print(f"Saved evaluated file list to {files_csv}")
@@ -154,6 +161,6 @@ for bar in bars:
     plt.text(bar.get_x() + bar.get_width()/2, h + 0.01, f"{h:.2f}", ha="center", va="bottom")
 
 plt.tight_layout()
-plt.savefig("task_accuracies_plot.png", dpi=300)
+plt.savefig(plot_img, dpi=300)
 plt.close()
-print("Saved plot to task_accuracies_plot.png")
+print(f"Saved plot to {plot_img}")
