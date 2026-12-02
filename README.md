@@ -211,6 +211,58 @@ python analyze_features.py
 
 - Plots will be saved in `plots/main/attribution_plots/IG/` or `plots/main/attribution_plots/Occlusion/`.
 
+- Each run also saves the stroke-level attribution scores used for the statistical tests and the paper figures into the `overall_agg-<TEMPORAL_AGG>_lik-<LIK_THRESH>/` subfolder:
+  - `attribution_phases.npz` - keys `rising` / `middle` / `falling` (`middle` = horizontal phase), each `(n_strokes, 20 features)`
+  - `attribution_tasks.npz` - keys `task1` ... `task9`, each `(n_strokes, 20 features)`
+
+  Both files also contain `*_subjects` arrays with participant IDs, so do not commit or share them (`*.npz` is git-ignored).
+
+<br>
+
+## Run statistical tests and create attribution figures (Fig. 2, Suppl. Fig. S6)
+
+- Find the script `stat_test_barplot.py` inside the folder `plots/main`.
+
+- It reads the per-phase attribution scores of both methods and
+  - ranks the 20 features by mean |attribution| and tests adjacent ranks with a paired, two-sided Wilcoxon signed-rank test (Bonferroni, k = 19),
+  - tests each feature against zero with a one-sample, one-sided Wilcoxon signed-rank test (Bonferroni, k = 20),
+  - draws the ranked bar plots and the per-phase (rising / horizontal / falling) grouped bar plots.
+
+- Run `analyze_features.py` once with `ATTRIBUTION = "IG"` and once with `ATTRIBUTION = "Occlusion"`, then copy the two `attribution_phases.npz` files next to the script under the names it expects and create the output folders:
+
+```bash
+cd plots/main
+mkdir -p png pdf
+cp attribution_plots/IG/overall_*/attribution_phases.npz        Fig2a_IG_phases.npz
+cp attribution_plots/Occlusion/overall_*/attribution_phases.npz Fig2b_Occlusion_phases.npz
+python stat_test_barplot.py
+```
+
+- Test results are printed to the console. Figures are saved to `plots/main/png/` and `plots/main/pdf/`:
+  - `Fig2_combined` - 4-panel figure (a, b: feature ranking over all phases; c, d: per-phase attribution)
+  - `Fig_stat_<method>_Wilcoxon` - per-phase grouped bar plot for one method
+  - `FigS_stat_<method>_Wilcoxon_paired_<combined|rising|horizontal|falling>` - ranked bar plots (all phases / each phase)
+
+<br>
+
+## Create feature vs task attribution heatmaps (Fig. 3b-c)
+
+- Find the script `plot_fig3.py` inside the folder `plots/main`.
+
+- It averages the task-wise attribution scores over strokes and draws the feature x task heatmaps for IG and Occlusion side by side.
+
+- Copy the two `attribution_tasks.npz` files into one folder under the names the script expects, then run:
+
+```bash
+cd plots/main
+mkdir -p Fig3Data
+cp attribution_plots/IG/overall_*/attribution_tasks.npz        Fig3Data/Fig3b_IG_tasks.npz
+cp attribution_plots/Occlusion/overall_*/attribution_tasks.npz Fig3Data/Fig3c_Occlusion_tasks.npz
+python plot_fig3.py --data-dir Fig3Data --out Fig3_heatmaps.png --title "Attribution scores per task"
+```
+
+- Relative paths are resolved from the script folder (change with `--base`). Run without arguments, the script looks for the two folders `Fig3Data_old/` and `Fig3Data_current/` and draws one figure for each (used to compare two analysis runs).
+
 <br>
 
 ## Create task rank plot
@@ -244,4 +296,64 @@ python sequencing_visualizations.py
 ```
 
 - Example visualizations for all five sequencing methods will be generated and saved to the output directory `plots/supplementary/sequencing_plots`.
+
+<br>
+
+## Plot test accuracy curves from training logs (Suppl. Fig. S2, S5, S7)
+
+- Find the scripts inside the folder `plots/supplementary/train_log_analysis`.
+
+- `plot.py` reads TensorBoard event files, plots the test accuracy of several runs in one figure, and saves the curves and the maximum accuracy per run.
+
+- It reads the scalar `Accuracy/test`, which is logged by `train.py` (single train/test split). For logs created with `kfold_train_val.py`, change `TAG` (e.g. to `Acc/val`).
+
+- Copy the log folders (the folders containing `events.out.tfevents.*`) into `logs/`, one folder per run:
+
+```bash
+.
+├── plots/supplementary/train_log_analysis/
+│   └── logs/
+│       └── Model_Comparison/
+│           └── CNN/
+│           └── LSTM/
+│           └── BiLSTM_Attention/
+│           └── Transformer/
+```
+
+- Edit `LOG_DIRS`, `LOG_NAMES` and `PLT_TITLE` at the top of `plot.py` to select the runs to compare (default: the model comparison above), then run:
+
+```bash
+cd plots/supplementary/train_log_analysis
+python plot.py
+```
+
+- Results are saved in `plots/supplementary/train_log_analysis/plots/`:
+  - `<PLT_TITLE>_plot.png` - accuracy curves
+  - `<PLT_TITLE>_Accuracy.csv` - accuracy per step (one column per run)
+  - `<PLT_TITLE>_summary_max.txt` - maximum accuracy per run
+
+- `plot_accuracies.py` re-draws the multi-stroke vs single-stroke comparison from the CSV created by `plot.py` (`PLT_TITLE = "Multi Stroke vs Single Stroke"`, `LOG_NAMES = ["Multi Stroke", "Single Stroke"]`). Copy the CSV next to the script and run:
+
+```bash
+cd plots/supplementary/train_log_analysis
+cp plots/Multi_Stroke_vs_Single_Stroke_Accuracy.csv .
+python plot_accuracies.py
+```
+
+<br>
+
+## Figures and scripts
+
+Figure numbers follow the submitted manuscript and may change during revision.
+
+| Figure | Content | Script |
+|--------|---------|--------|
+| Fig. 2a-d | Feature ranking and per-phase attribution scores (IG, Occlusion) with Wilcoxon tests | `plots/main/analyze_features.py` → `plots/main/stat_test_barplot.py` |
+| Fig. 3a | Classification accuracy per task | `plots/main/task_rank.py` |
+| Fig. 3b-c | Feature x task attribution heatmaps (IG, Occlusion) | `plots/main/analyze_features.py` → `plots/main/plot_fig3.py` |
+| Suppl. Fig. S2 | Model comparison (test accuracy curves) | `plots/supplementary/train_log_analysis/plot.py` |
+| Suppl. Fig. S4 | Examples of the segmentation methods | `plots/supplementary/sequencing_visualizations.py` |
+| Suppl. Fig. S5 | Segmentation method comparison (test accuracy curves) | `plots/supplementary/train_log_analysis/plot.py` |
+| Suppl. Fig. S6 | Feature ranking per stroke phase | `plots/main/stat_test_barplot.py` |
+| Suppl. Fig. S7 | Multi-stroke vs single-stroke tasks (test accuracy curves) | `plots/supplementary/train_log_analysis/plot.py`, `plot_accuracies.py` |
 - These plots can be used to compare the behavior and resulting sequence order of each method.
