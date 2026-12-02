@@ -179,6 +179,12 @@ model.load_state_dict(torch.load(model_path, map_location=device))
 model.to(device)
 model.eval()
 
+# ConvBlockClassifier.forward takes (x, pad). With pad=None the model pools over the whole
+# sequence, which is how this script evaluates the model (zero-padded batches, single samples
+# for the attribution methods).
+def forward_fn(x):
+    return model(x, None)
+
 _, test_loader = get_dataloaders(
     root_dir=join(REPO_ROOT, "data"),
     feature_cols=feature_cols,
@@ -201,7 +207,7 @@ short_feature_cols = [truncate_name(f) for f in feature_cols]
 # attribution - how much did the feature contribute to the result?
 def compute_attributions(model, input_tensor, target_class): # input_tensor: ( 1, t, d=20 )
     if ATTRIBUTION == "IG":
-        integrated_gradients = IntegratedGradients(model)
+        integrated_gradients = IntegratedGradients(forward_fn)
         integrated_gradients_nt = NoiseTunnel(integrated_gradients)
         attributions = integrated_gradients_nt.attribute(
             input_tensor,
@@ -211,7 +217,7 @@ def compute_attributions(model, input_tensor, target_class): # input_tensor: ( 1
             # n_steps=200,
         )
     elif ATTRIBUTION == "Occlusion":
-        occlusion = Occlusion(model)
+        occlusion = Occlusion(forward_fn)
         attributions = occlusion.attribute(
             input_tensor,
             strides=(1, 1),
@@ -235,9 +241,10 @@ all_task_ids, all_subject_ids = [], []
 classwise_igs = {0: [], 1: []}
 
 with torch.no_grad():
-    for x_batch, y_batch, file_batch in tqdm(test_loader): # x_batch ( b, t, d=20 )
+    # collate_fn also returns the pad mask as a 4th item (None for zero padding); it is not used here
+    for x_batch, y_batch, file_batch, *_ in tqdm(test_loader): # x_batch ( b, t, d=20 )
         x_batch, y_batch = x_batch.to(device), y_batch.to(device)
-        outputs = model(x_batch).softmax(dim=1)
+        outputs = forward_fn(x_batch).softmax(dim=1)
         preds = torch.argmax(outputs, dim=1)
 
         for i in range(x_batch.size(0)):
