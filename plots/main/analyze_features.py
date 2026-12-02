@@ -10,6 +10,11 @@ from tqdm import tqdm
 from termcolor import cprint
 from os.path import join
 
+# This script lives in plots/main. Add the repository root to the import path so that
+# dataloader.py and models/ can be imported, and use it to locate the data and the model.
+REPO_ROOT = os.path.abspath(join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+sys.path.insert(0, REPO_ROOT)
+
 from dataloader import get_dataloaders
 from models import (
     LSTMClassifier,
@@ -39,8 +44,8 @@ REMOVE_ZERO_PADDING = True # whether to remove zero-padding steps at the end of 
 
 # path to model to analyze res from
 MODEL = "ConvBlockClassifier_v1_256_epoch200" # "ConvBlockClassifier_v3_d4_hd256_epoch150"
-model_path = f"../../saved_models/{MODEL}.pth"
-config_path = f"../../outputs/{MODEL}/config.yaml"
+model_path = join(REPO_ROOT, "saved_models", f"{MODEL}.pth")
+config_path = join(REPO_ROOT, "outputs", MODEL, "config.yaml")
 
 
 def attr_temporal_agg(attr: torch.Tensor): # attr: ( t, d=20 )
@@ -175,7 +180,7 @@ model.to(device)
 model.eval()
 
 _, test_loader = get_dataloaders(
-    root_dir="./data",
+    root_dir=join(REPO_ROOT, "data"),
     feature_cols=feature_cols,
     batch_size=BATCH_SIZE,
     test_ratio=TEST_RATIO,
