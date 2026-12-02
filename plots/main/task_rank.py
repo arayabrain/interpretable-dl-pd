@@ -1,5 +1,6 @@
 # Usage: python task_rank.py
 import os
+import sys
 import re
 import torch
 import yaml
@@ -8,6 +9,13 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from torch.utils.data import DataLoader, Subset
+
+# This script lives in plots/main. Add the repository root to the import path so that
+# dataloader.py and models/ can be imported, and use it to locate the data.
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
+sys.path.insert(0, REPO_ROOT)
+
 from models import LSTMClassifier
 from models import LSTMAttentionClassifier
 from models import BiLSTMAttentionClassifier
@@ -18,7 +26,6 @@ from dataloader import get_dataloaders, ZebraWritingDataset
 from dataloader import collate_fn
 
 # output directory
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(SCRIPT_DIR, "task_rank_results")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -78,7 +85,7 @@ model.eval()
 
 # full dataloader
 train_loader, test_loader = get_dataloaders(
-    root_dir="./data",
+    root_dir=os.path.join(REPO_ROOT, "data"),
     feature_cols=feature_cols,
     seq_len=SEQ_LEN,
     batch_size=BATCH_SIZE,

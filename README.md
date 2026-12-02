@@ -69,6 +69,31 @@ Note: The above plots were created using the script `sequencing_visualizations.p
 
 <br>
 
+## Which code creates which figure
+
+Figure and table numbers follow the submitted manuscript and may change during revision. This repository contains code only: participant data, trained models and result files are not included.
+
+| Figure / Table | Content | Code to use | How to run |
+|----------------|---------|-------------|------------|
+| Table 1 | Participant characteristics, group comparison of age and sex | `plots/main/demographic_analysis.py` | [Compare age and sex between groups](#compare-age-and-sex-between-groups) |
+| Fig. 1 | Sensor pen, processing pipeline and stroke phases | No script (illustration). The rising / horizontal / falling split shown in the figure is implemented in `split_mountain_for_dataloader()` in `dataloader.py` | - |
+| Fig. 2a, 2b | Feature ranking over all stroke phases (a: IG, b: Occlusion) with pairwise Wilcoxon tests | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels a, b) | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
+| Fig. 2c, 2d | Attribution scores per stroke phase (c: IG, d: Occlusion) | Same two scripts → `Fig2_combined` (panels c, d), `Fig_stat_<method>_Wilcoxon` | Same as Fig. 2a, 2b |
+| Fig. 3a | Classification accuracy per task | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
+| Fig. 3b, 3c | Feature x task attribution heatmaps (b: IG, c: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
+| Suppl. Fig. S1 | Handwriting task sheets | No script | - |
+| Suppl. Fig. S2 | Model comparison (test accuracy curves) | 1. One training run per model (`model` in `configs/config.yaml`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with the default `LOG_DIRS` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| Suppl. Fig. S3 | Comparison of XAI methods on images | Not included in this repository | - |
+| Suppl. Fig. S4 | Examples of the segmentation methods | `plots/supplementary/sequencing_visualizations.py` (v4: fixed-length, v3: word-level, v1: stroke-level) | [Create sequencing method visualizations](#create-sequencing-method-visualizations) |
+| Suppl. Fig. S5 | Segmentation method comparison (test accuracy curves) | 1. One training run per segmentation method (`version` in `configs/config.yaml`: 4 fixed-length, 3 word-level, 1 stroke-level) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `LOG_DIRS` / `LOG_NAMES` set to the three runs | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| Suppl. Fig. S6 | Feature ranking per stroke phase (a-c: IG, d-f: Occlusion) | `plots/main/stat_test_barplot.py` → `FigS_stat_<method>_Wilcoxon_paired_<rising\|horizontal\|falling>` | [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
+| Suppl. Fig. S7 | Multi-stroke vs single-stroke tasks (test accuracy curves) | 1. One training run per task group (`tasks` in `configs/config.yaml`: multi-stroke `[1,2,4,5,6,7,8,9]`, single-stroke `[10,11,12,13,14,15]`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `PLT_TITLE = "Multi Stroke vs Single Stroke"` <br> 3. `plots/supplementary/train_log_analysis/plot_accuracies.py` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| Suppl. Table ST1 | Python libraries | `requirements.txt` | [Setup for running code](#setup-for-running-code) |
+
+`analyze_features.py` and `task_rank.py` need a trained model (`.pth`) and the `config.yaml` saved with it. The test accuracy curves are read from the `Accuracy/test` scalar in the TensorBoard logs, which is written by `train.py`.
+
+<br>
+
 ## Setup for running code
 
 ### Create environment ([Anaconda](https://www.anaconda.com/download) installation required)
@@ -211,6 +236,62 @@ python analyze_features.py
 
 - Plots will be saved in `plots/main/attribution_plots/IG/` or `plots/main/attribution_plots/Occlusion/`.
 
+- Each run also saves the stroke-level attribution scores used for the statistical tests and the paper figures into the `overall_agg-<TEMPORAL_AGG>_lik-<LIK_THRESH>/` subfolder:
+  - `attribution_phases.npz` - keys `rising` / `middle` / `falling` (`middle` = horizontal phase), each `(n_strokes, 20 features)`
+  - `attribution_tasks.npz` - keys `task1` ... `task9`, each `(n_strokes, 20 features)`
+
+  Both files also contain `*_subjects` arrays with participant IDs, so do not commit or share them (`*.npz` is git-ignored).
+
+<br>
+
+## Run statistical tests and create attribution figures
+
+- Used for Fig. 2a-d and Suppl. Fig. S6.
+
+- Find the script `stat_test_barplot.py` inside the folder `plots/main`.
+
+- It reads the per-phase attribution scores of both methods and
+  - ranks the 20 features by mean |attribution| and tests adjacent ranks with a paired, two-sided Wilcoxon signed-rank test (Bonferroni, k = 19),
+  - tests each feature against zero with a one-sample, one-sided Wilcoxon signed-rank test (Bonferroni, k = 20),
+  - draws the ranked bar plots and the per-phase (rising / horizontal / falling) grouped bar plots.
+
+- Run `analyze_features.py` once with `ATTRIBUTION = "IG"` and once with `ATTRIBUTION = "Occlusion"`, then copy the two `attribution_phases.npz` files next to the script under the names it expects and create the output folders:
+
+```bash
+cd plots/main
+mkdir -p png pdf
+cp attribution_plots/IG/overall_*/attribution_phases.npz        Fig2a_IG_phases.npz
+cp attribution_plots/Occlusion/overall_*/attribution_phases.npz Fig2b_Occlusion_phases.npz
+python stat_test_barplot.py
+```
+
+- Test results are printed to the console. Figures are saved to `plots/main/png/` and `plots/main/pdf/`:
+  - `Fig2_combined` - 4-panel figure (a, b: feature ranking over all phases; c, d: per-phase attribution)
+  - `Fig_stat_<method>_Wilcoxon` - per-phase grouped bar plot for one method
+  - `FigS_stat_<method>_Wilcoxon_paired_<combined|rising|horizontal|falling>` - ranked bar plots (all phases / each phase)
+
+<br>
+
+## Create feature vs task attribution heatmaps
+
+- Used for Fig. 3b-c.
+
+- Find the script `plot_fig3.py` inside the folder `plots/main`.
+
+- It averages the task-wise attribution scores over strokes and draws the feature x task heatmaps for IG and Occlusion side by side.
+
+- Copy the two `attribution_tasks.npz` files into one folder under the names the script expects, then run:
+
+```bash
+cd plots/main
+mkdir -p Fig3Data
+cp attribution_plots/IG/overall_*/attribution_tasks.npz        Fig3Data/Fig3b_IG_tasks.npz
+cp attribution_plots/Occlusion/overall_*/attribution_tasks.npz Fig3Data/Fig3c_Occlusion_tasks.npz
+python plot_fig3.py --data-dir Fig3Data --out Fig3_heatmaps.png --title "Attribution scores per task"
+```
+
+- Relative paths are resolved from the script folder (change with `--base`). Run without arguments, the script looks for the two folders `Fig3Data_old/` and `Fig3Data_current/` and draws one figure for each (used to compare two analysis runs).
+
 <br>
 
 ## Create task rank plot
@@ -244,4 +325,67 @@ python sequencing_visualizations.py
 ```
 
 - Example visualizations for all five sequencing methods will be generated and saved to the output directory `plots/supplementary/sequencing_plots`.
-- These plots can be used to compare the behavior and resulting sequence order of each method.
+
+<br>
+
+## Plot test accuracy curves from training logs
+
+- Used for Suppl. Fig. S2, S5 and S7.
+
+- Find the scripts inside the folder `plots/supplementary/train_log_analysis`.
+
+- `plot.py` reads TensorBoard event files, plots the test accuracy of several runs in one figure, and saves the curves and the maximum accuracy per run.
+
+- It reads the scalar `Accuracy/test`, which is logged by `train.py` (single train/test split). For logs created with `kfold_train_val.py`, change `TAG` (e.g. to `Acc/val`).
+
+- Copy the log folders (the folders containing `events.out.tfevents.*`) into `logs/`, one folder per run:
+
+```bash
+.
+├── plots/supplementary/train_log_analysis/
+│   └── logs/
+│       └── Model_Comparison/
+│           └── CNN/
+│           └── LSTM/
+│           └── BiLSTM_Attention/
+│           └── Transformer/
+```
+
+- Edit `LOG_DIRS`, `LOG_NAMES` and `PLT_TITLE` at the top of `plot.py` to select the runs to compare (default: the model comparison above), then run:
+
+```bash
+cd plots/supplementary/train_log_analysis
+python plot.py
+```
+
+- Results are saved in `plots/supplementary/train_log_analysis/plots/`:
+  - `<PLT_TITLE>_plot.png` - accuracy curves
+  - `<PLT_TITLE>_Accuracy.csv` - accuracy per step (one column per run)
+  - `<PLT_TITLE>_summary_max.txt` - maximum accuracy per run
+
+- `plot_accuracies.py` re-draws the multi-stroke vs single-stroke comparison from the CSV created by `plot.py` (`PLT_TITLE = "Multi Stroke vs Single Stroke"`, `LOG_NAMES = ["Multi Stroke", "Single Stroke"]`). Copy the CSV next to the script and run:
+
+```bash
+cd plots/supplementary/train_log_analysis
+cp plots/Multi_Stroke_vs_Single_Stroke_Accuracy.csv .
+python plot_accuracies.py
+```
+
+<br>
+
+## Compare age and sex between groups
+
+- Used for Table 1.
+
+- Find the script `demographic_analysis.py` inside the folder `plots/main`.
+
+- It summarises age and sex per group and compares the groups (age: independent-samples t-test, Welch's t-test and Mann-Whitney U test with Shapiro-Wilk and Levene checks; sex: chi-squared test with and without Yates correction and Fisher's exact test).
+
+- Participant data are not part of this repository. Prepare a CSV file with one row per participant and the columns `group` (`CTL` or `PD`), `sex` (`M` or `F`) and `age`. Keep it outside the `data/` folder (every CSV file in `data/` is loaded as a handwriting recording) and do not commit it.
+
+```bash
+cd plots/main
+python demographic_analysis.py --csv /path/to/demographics.csv
+```
+
+- Results are printed to the console.

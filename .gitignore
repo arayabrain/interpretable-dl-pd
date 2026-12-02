@@ -18,3 +18,18 @@ notebooks/*
 tmp.py
 
 .vscode/
+
+# attribution scores and figure outputs of the plotting scripts
+# (npz / result files contain participant IDs - never commit them)
+*.npz
+plots/main/png/
+plots/main/pdf/
+plots/main/Fig3Data*/
+plots/main/Fig3_heatmaps*.png
+plots/main/task_rank_results/
+plots/supplementary/sequencing_plots/
+plots/supplementary/train_log_analysis/logs/
+plots/supplementary/train_log_analysis/plots/
+plots/supplementary/train_log_analysis/*.csv
+plots/supplementary/train_log_analysis/*.png
+demographics*.csv
