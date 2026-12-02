@@ -69,6 +69,31 @@ Note: The above plots were created using the script `sequencing_visualizations.p
 
 <br>
 
+## Which code creates which figure
+
+Figure and table numbers follow the submitted manuscript and may change during revision. This repository contains code only: participant data, trained models and result files are not included.
+
+| Figure / Table | Content | Code to use | How to run |
+|----------------|---------|-------------|------------|
+| Table 1 | Participant characteristics, group comparison of age and sex | `plots/main/demographic_analysis.py` | [Compare age and sex between groups](#compare-age-and-sex-between-groups) |
+| Fig. 1 | Sensor pen, processing pipeline and stroke phases | No script (illustration). The rising / horizontal / falling split shown in the figure is implemented in `split_mountain_for_dataloader()` in `dataloader.py` | - |
+| Fig. 2a, 2b | Feature ranking over all stroke phases (a: IG, b: Occlusion) with pairwise Wilcoxon tests | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels a, b) | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
+| Fig. 2c, 2d | Attribution scores per stroke phase (c: IG, d: Occlusion) | Same two scripts → `Fig2_combined` (panels c, d), `Fig_stat_<method>_Wilcoxon` | Same as Fig. 2a, 2b |
+| Fig. 3a | Classification accuracy per task | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
+| Fig. 3b, 3c | Feature x task attribution heatmaps (b: IG, c: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
+| Suppl. Fig. S1 | Handwriting task sheets | No script | - |
+| Suppl. Fig. S2 | Model comparison (test accuracy curves) | 1. One training run per model (`model` in `configs/config.yaml`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with the default `LOG_DIRS` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| Suppl. Fig. S3 | Comparison of XAI methods on images | Not included in this repository | - |
+| Suppl. Fig. S4 | Examples of the segmentation methods | `plots/supplementary/sequencing_visualizations.py` (v4: fixed-length, v3: word-level, v1: stroke-level) | [Create sequencing method visualizations](#create-sequencing-method-visualizations) |
+| Suppl. Fig. S5 | Segmentation method comparison (test accuracy curves) | 1. One training run per segmentation method (`version` in `configs/config.yaml`: 4 fixed-length, 3 word-level, 1 stroke-level) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `LOG_DIRS` / `LOG_NAMES` set to the three runs | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| Suppl. Fig. S6 | Feature ranking per stroke phase (a-c: IG, d-f: Occlusion) | `plots/main/stat_test_barplot.py` → `FigS_stat_<method>_Wilcoxon_paired_<rising\|horizontal\|falling>` | [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
+| Suppl. Fig. S7 | Multi-stroke vs single-stroke tasks (test accuracy curves) | 1. One training run per task group (`tasks` in `configs/config.yaml`: multi-stroke `[1,2,4,5,6,7,8,9]`, single-stroke `[10,11,12,13,14,15]`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `PLT_TITLE = "Multi Stroke vs Single Stroke"` <br> 3. `plots/supplementary/train_log_analysis/plot_accuracies.py` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| Suppl. Table ST1 | Python libraries | `requirements.txt` | [Setup for running code](#setup-for-running-code) |
+
+`analyze_features.py` and `task_rank.py` need a trained model (`.pth`) and the `config.yaml` saved with it. The test accuracy curves are read from the `Accuracy/test` scalar in the TensorBoard logs, which is written by `train.py`.
+
+<br>
+
 ## Setup for running code
 
 ### Create environment ([Anaconda](https://www.anaconda.com/download) installation required)
@@ -219,7 +244,9 @@ python analyze_features.py
 
 <br>
 
-## Run statistical tests and create attribution figures (Fig. 2, Suppl. Fig. S6)
+## Run statistical tests and create attribution figures
+
+- Used for Fig. 2a-d and Suppl. Fig. S6.
 
 - Find the script `stat_test_barplot.py` inside the folder `plots/main`.
 
@@ -245,7 +272,9 @@ python stat_test_barplot.py
 
 <br>
 
-## Create feature vs task attribution heatmaps (Fig. 3b-c)
+## Create feature vs task attribution heatmaps
+
+- Used for Fig. 3b-c.
 
 - Find the script `plot_fig3.py` inside the folder `plots/main`.
 
@@ -299,7 +328,9 @@ python sequencing_visualizations.py
 
 <br>
 
-## Plot test accuracy curves from training logs (Suppl. Fig. S2, S5, S7)
+## Plot test accuracy curves from training logs
+
+- Used for Suppl. Fig. S2, S5 and S7.
 
 - Find the scripts inside the folder `plots/supplementary/train_log_analysis`.
 
@@ -342,18 +373,19 @@ python plot_accuracies.py
 
 <br>
 
-## Figures and scripts
+## Compare age and sex between groups
 
-Figure numbers follow the submitted manuscript and may change during revision.
+- Used for Table 1.
 
-| Figure | Content | Script |
-|--------|---------|--------|
-| Fig. 2a-d | Feature ranking and per-phase attribution scores (IG, Occlusion) with Wilcoxon tests | `plots/main/analyze_features.py` → `plots/main/stat_test_barplot.py` |
-| Fig. 3a | Classification accuracy per task | `plots/main/task_rank.py` |
-| Fig. 3b-c | Feature x task attribution heatmaps (IG, Occlusion) | `plots/main/analyze_features.py` → `plots/main/plot_fig3.py` |
-| Suppl. Fig. S2 | Model comparison (test accuracy curves) | `plots/supplementary/train_log_analysis/plot.py` |
-| Suppl. Fig. S4 | Examples of the segmentation methods | `plots/supplementary/sequencing_visualizations.py` |
-| Suppl. Fig. S5 | Segmentation method comparison (test accuracy curves) | `plots/supplementary/train_log_analysis/plot.py` |
-| Suppl. Fig. S6 | Feature ranking per stroke phase | `plots/main/stat_test_barplot.py` |
-| Suppl. Fig. S7 | Multi-stroke vs single-stroke tasks (test accuracy curves) | `plots/supplementary/train_log_analysis/plot.py`, `plot_accuracies.py` |
-- These plots can be used to compare the behavior and resulting sequence order of each method.
+- Find the script `demographic_analysis.py` inside the folder `plots/main`.
+
+- It summarises age and sex per group and compares the groups (age: independent-samples t-test, Welch's t-test and Mann-Whitney U test with Shapiro-Wilk and Levene checks; sex: chi-squared test with and without Yates correction and Fisher's exact test).
+
+- Participant data are not part of this repository. Prepare a CSV file with one row per participant and the columns `group` (`CTL` or `PD`), `sex` (`M` or `F`) and `age`. Keep it outside the `data/` folder (every CSV file in `data/` is loaded as a handwriting recording) and do not commit it.
+
+```bash
+cd plots/main
+python demographic_analysis.py --csv /path/to/demographics.csv
+```
+
+- Results are printed to the console.
