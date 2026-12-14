@@ -381,6 +381,8 @@ python plot_accuracies.py
 
 - It summarises age and sex per group and compares the groups (age: independent-samples t-test, Welch's t-test and Mann-Whitney U test with Shapiro-Wilk and Levene checks; sex: chi-squared test with and without Yates correction and Fisher's exact test).
 
+- It also prints effect sizes with 95% confidence intervals, in the same direction as the tests (CTL - PD): mean age difference (pooled SD and Welch), Cohen's d, rank-biserial correlation, difference in the proportion of males (Newcombe and Wald) and the odds ratio (Woolf). The `SUMMARY TEXT` block gives these in the form used for the manuscript.
+
 - Participant data are not part of this repository. Prepare a CSV file with one row per participant and the columns `group` (`CTL` or `PD`), `sex` (`M` or `F`) and `age`. Keep it outside the `data/` folder (every CSV file in `data/` is loaded as a handwriting recording) and do not commit it.
 
 ```bash
