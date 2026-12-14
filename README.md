@@ -78,7 +78,7 @@ Figure and table numbers follow the submitted manuscript and may change during r
 | Table 1 | Participant characteristics, group comparison of age and sex | `plots/main/demographic_analysis.py` | [Compare age and sex between groups](#compare-age-and-sex-between-groups) |
 | Figure 1 | Sensor pen, processing pipeline and stroke phases | No script (illustration). The rising / horizontal / falling split shown in the figure is implemented in `split_mountain_for_dataloader()` in `dataloader.py` | - |
 | Figure 2A, 2B | Feature ranking over all stroke phases (a: IG, b: Occlusion) with pairwise Wilcoxon tests | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels a, b) | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
-| Figure 2C, 2D | Attribution scores per stroke phase (c: IG, d: Occlusion) | Same two scripts → `Fig2_combined` (panels c, d), `Fig_stat_<method>_Wilcoxon` | Same as Fig. 2a, 2b |
+| Figure 2C, 2D | Attribution scores per stroke phase (c: IG, d: Occlusion) | Same two scripts → `Fig2_combined` (panels c, d), `Fig_stat_<method>_Wilcoxon` | Same as Figure 2A, 2B |
 | Figure 3A | Classification accuracy per task | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
 | Figure 3B, 3C | Feature x task attribution heatmaps (b: IG, c: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
 | eFigure 1 | Handwriting task sheets | No script | - |
@@ -274,7 +274,7 @@ python stat_test_barplot.py
 
 ## Create feature vs task attribution heatmaps
 
-- Used for Fig. 3b-c.
+- Used for Figure 3B–C.
 
 - Find the script `plot_fig3.py` inside the folder `plots/main`.
 
