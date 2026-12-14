@@ -81,14 +81,14 @@ Figure and table numbers follow the submitted manuscript and may change during r
 | Fig. 2c, 2d | Attribution scores per stroke phase (c: IG, d: Occlusion) | Same two scripts → `Fig2_combined` (panels c, d), `Fig_stat_<method>_Wilcoxon` | Same as Fig. 2a, 2b |
 | Fig. 3a | Classification accuracy per task | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
 | Fig. 3b, 3c | Feature x task attribution heatmaps (b: IG, c: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
-| Suppl. Fig. S1 | Handwriting task sheets | No script | - |
-| Suppl. Fig. S2 | Model comparison (test accuracy curves) | 1. One training run per model (`model` in `configs/config.yaml`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with the default `LOG_DIRS` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
-| Suppl. Fig. S3 | Comparison of XAI methods on images | Not included in this repository | - |
-| Suppl. Fig. S4 | Examples of the segmentation methods | `plots/supplementary/sequencing_visualizations.py` (v4: fixed-length, v3: word-level, v1: stroke-level) | [Create sequencing method visualizations](#create-sequencing-method-visualizations) |
-| Suppl. Fig. S5 | Segmentation method comparison (test accuracy curves) | 1. One training run per segmentation method (`version` in `configs/config.yaml`: 4 fixed-length, 3 word-level, 1 stroke-level) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `LOG_DIRS` / `LOG_NAMES` set to the three runs | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
-| Suppl. Fig. S6 | Feature ranking per stroke phase (a-c: IG, d-f: Occlusion) | `plots/main/stat_test_barplot.py` → `FigS_stat_<method>_Wilcoxon_paired_<rising\|horizontal\|falling>` | [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
-| Suppl. Fig. S7 | Multi-stroke vs single-stroke tasks (test accuracy curves) | 1. One training run per task group (`tasks` in `configs/config.yaml`: multi-stroke `[1,2,4,5,6,7,8,9]`, single-stroke `[10,11,12,13,14,15]`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `PLT_TITLE = "Multi Stroke vs Single Stroke"` <br> 3. `plots/supplementary/train_log_analysis/plot_accuracies.py` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
-| Suppl. Table ST1 | Python libraries | `requirements.txt` | [Setup for running code](#setup-for-running-code) |
+| eFigure 1 | Handwriting task sheets | No script | - |
+| eFigure 2 | Segmentation method comparison (test accuracy curves) | 1. One training run per segmentation method (`version` in `configs/config.yaml`: 4 fixed-length, 3 word-level, 1 stroke-level) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `LOG_DIRS` / `LOG_NAMES` set to the three runs | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| eFigure 3 | Examples of the segmentation methods | `plots/supplementary/sequencing_visualizations.py` (v4: fixed-length, v3: word-level, v1: stroke-level) | [Create sequencing method visualizations](#create-sequencing-method-visualizations) |
+| eFigure 4 | Model comparison (test accuracy curves) | 1. One training run per model (`model` in `configs/config.yaml`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with the default `LOG_DIRS` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| eFigure 5 | Comparison of XAI methods on images | Not included in this repository | - |
+| eFigure 6 | Feature ranking per stroke phase (a-c: IG, d-f: Occlusion) | `plots/main/stat_test_barplot.py` → `FigS_stat_<method>_Wilcoxon_paired_<rising\|horizontal\|falling>` | [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
+| eFigure 7 | Multi-stroke vs single-stroke tasks (test accuracy curves) | 1. One training run per task group (`tasks` in `configs/config.yaml`: multi-stroke `[1,2,4,5,6,7,8,9]`, single-stroke `[10,11,12,13,14,15]`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `PLT_TITLE = "Multi Stroke vs Single Stroke"` <br> 3. `plots/supplementary/train_log_analysis/plot_accuracies.py` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
+| eTable 1 | Python libraries | `requirements.txt` | [Setup for running code](#setup-for-running-code) |
 
 `analyze_features.py` and `task_rank.py` need a trained model (`.pth`) and the `config.yaml` saved with it. The test accuracy curves are read from the `Accuracy/test` scalar in the TensorBoard logs, which is written by `train.py`.
 
@@ -246,7 +246,7 @@ python analyze_features.py
 
 ## Run statistical tests and create attribution figures
 
-- Used for Fig. 2a-d and Suppl. Fig. S6.
+- Used for Figure 2A–D and eFigure 6.
 
 - Find the script `stat_test_barplot.py` inside the folder `plots/main`.
 
@@ -330,7 +330,7 @@ python sequencing_visualizations.py
 
 ## Plot test accuracy curves from training logs
 
-- Used for Suppl. Fig. S2, S5 and S7.
+- Used for eFigures 2, 4 and 7.
 
 - Find the scripts inside the folder `plots/supplementary/train_log_analysis`.
 
