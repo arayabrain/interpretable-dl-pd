@@ -77,7 +77,7 @@ Figure and table numbers follow the submitted manuscript and may change during r
 |----------------|---------|-------------|------------|
 | Table 1 | Participant characteristics, group comparison of age and sex | `plots/main/demographic_analysis.py` | [Compare age and sex between groups](#compare-age-and-sex-between-groups) |
 | Fig. 1 | Sensor pen, processing pipeline and stroke phases | No script (illustration). The rising / horizontal / falling split shown in the figure is implemented in `split_mountain_for_dataloader()` in `dataloader.py` | - |
-| Fig. 2a, 2b | Feature ranking over all stroke phases (a: IG, b: Occlusion) with Wilcoxon tests between adjacent ranks | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels A, B) | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
+| Fig. 2a, 2b | Feature ranking over all stroke phases (a: IG, b: Occlusion) with Wilcoxon tests between adjacent ranks | 1. `plots/main/paper_attributions.py`, once with `IG` and once with `Occlusion` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels A, B) | [Recompute the attribution scores of the paper](#recompute-the-attribution-scores-of-the-paper), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
 | Fig. 2c, 2d | Attribution scores per stroke phase (c: IG, d: Occlusion) with Friedman tests across phases | Same two scripts → `Fig2_combined` (panels C, D), `Fig_stat_<method>_Friedman` | Same as Fig. 2a, 2b |
 | Fig. 3a | Classification accuracy per task | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
 | Fig. 3b, 3c | Feature x task attribution heatmaps (b: IG, c: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
@@ -245,6 +245,38 @@ python analyze_features.py
 
 <br>
 
+## Recompute the attribution scores of the paper
+
+- Used for Fig. 2a-d and Suppl. Fig. S6.
+
+- The model analyzed in the paper (`ConvBlockClassifier_v1_256_epoch200`) was trained and evaluated with an earlier version of the code and an earlier export of the CSV files. The current `dataloader.py` splits the files and the strokes differently, so `analyze_features.py` on `data/` does not give the strokes and values of the paper.
+
+- `plots/main/paper_attributions.py` recomputes them with the earlier code, which it takes from the git history (no checkout needed):
+  - `a6f3e9e`: `dataloader.py` and `models/` (file-level 85/15 train/test split, preprocessing, model class),
+  - `dfd4a75`: `split_mountain_for_dataloader()` (rising / horizontal / falling split). This commit is only on the remote branch `test_mountain_sequencing_ma5`, so fetch that branch first.
+
+- It needs
+  - the earlier CSV export in `data_/` at the repository root, as `data_/CTL/*.csv` and `data_/PD/*.csv` (another folder can be given with `--data-dir`),
+  - `saved_models/ConvBlockClassifier_v1_256_epoch200.pth` and `outputs/ConvBlockClassifier_v1_256_epoch200/config.yaml`,
+  - `data_/file_order.txt`. The earlier code shuffles the files in the order the file system lists them, so the train/test split changes from machine to machine. `file_order.txt` keeps the order of the machine where the paper's numbers were computed; copy it together with the CSV files. To create it again on that machine, add `--write-file-order`.
+
+- Run (about 3 minutes for IG and 10 minutes for Occlusion on one GPU):
+
+```bash
+python plots/main/paper_attributions.py IG        --device cuda:0
+python plots/main/paper_attributions.py Occlusion --device cuda:0
+```
+
+- The script prints the number of test files, test strokes and correctly classified strokes. For the paper they are 120, 3,100 and 2,569; other numbers mean a different split.
+
+- It saves to `plots/main` (or `--out-dir`):
+  - `Fig2a_IG_phases.npz` / `Fig2b_Occlusion_phases.npz` - the input of `stat_test_barplot.py`,
+  - `paper_attributions_<method>.npz` - every correctly classified test stroke with its time-averaged attribution, participant, task and label, and the per-phase attribution.
+
+  All of them contain participant IDs, so do not commit or share them.
+
+<br>
+
 ## Run statistical tests and create attribution figures
 
 - Used for Fig. 2a-d and Suppl. Fig. S6.
@@ -258,14 +290,19 @@ python analyze_features.py
   - compares the falling phase with each of the other two phases with a paired, two-sided Wilcoxon signed-rank test (Bonferroni, k = 40; printed to the console only),
   - draws the ranked bar plots and the per-phase (rising / horizontal / falling) grouped bar plots (mean and SEM across participants).
 
-- Run `analyze_features.py` once with `ATTRIBUTION = "IG"` and once with `ATTRIBUTION = "Occlusion"`, then copy the two `attribution_phases.npz` files next to the script under the names it expects and create the output folders:
+- For the paper, first create `Fig2a_IG_phases.npz` and `Fig2b_Occlusion_phases.npz` in `plots/main` with `paper_attributions.py` (see [Recompute the attribution scores of the paper](#recompute-the-attribution-scores-of-the-paper)). Then create the output folders and run the script:
 
 ```bash
 cd plots/main
 mkdir -p png pdf
+python stat_test_barplot.py
+```
+
+- To analyze another model with the current code instead, run `analyze_features.py` once with `ATTRIBUTION = "IG"` and once with `ATTRIBUTION = "Occlusion"`, and copy the two `attribution_phases.npz` files next to the script under the same names:
+
+```bash
 cp attribution_plots/IG/overall_*/attribution_phases.npz        Fig2a_IG_phases.npz
 cp attribution_plots/Occlusion/overall_*/attribution_phases.npz Fig2b_Occlusion_phases.npz
-python stat_test_barplot.py
 ```
 
 - Test results are printed to the console. Figures are saved to `plots/main/png/` and `plots/main/pdf/`:
