@@ -448,10 +448,10 @@ def make_combined_figure(base="."):
     oc = _load_method_data(f"{base}/Fig2b_Occlusion_phases.npz", "Occlusion")
 
     # ── Layout: 3 rows ───────────────────────────────────────────────────────
-    # Row 1: two ranked horizontal bar plots  (a, b) side by side
-    # Row 2: IG vertical grouped bar plot     (c) full width
-    # Row 3: Occlusion vertical grouped bar   (d) full width
-    # c and d need more space between them (rotated tick labels) than a/b and c
+    # Row 1: two ranked horizontal bar plots  (A, B) side by side
+    # Row 2: IG vertical grouped bar plot     (C) full width
+    # Row 3: Occlusion vertical grouped bar   (D) full width
+    # C and D need more space between them (rotated tick labels) than A/B and C
     fig = plt.figure(figsize=(24, 26), dpi=150)
     outer = fig.add_gridspec(2, 1, height_ratios=[1.2, 2], hspace=0.16)
     top = outer[0].subgridspec(1, 2, wspace=0.35)
@@ -462,35 +462,35 @@ def make_combined_figure(base="."):
     ax_c = fig.add_subplot(bottom[0])
     ax_d = fig.add_subplot(bottom[1])
 
-    # ── a: IG ranked barh ────────────────────────────────────────────────────
+    # ── A: IG ranked barh ────────────────────────────────────────────────────
     plot_ranked_barh(
         ig["abs_attr"],
         title="Integrated Gradients: Feature Ranking (all phases)",
-        panel_label="a",
+        panel_label="A",
         fname_stem="",
         ax=ax_a,
     )
 
-    # ── b: Occlusion ranked barh ─────────────────────────────────────────────
+    # ── B: Occlusion ranked barh ─────────────────────────────────────────────
     plot_ranked_barh(
         oc["abs_attr"],
         title="Occlusion: Feature Ranking (all phases)",
-        panel_label="b",
+        panel_label="B",
         fname_stem="",
         ax=ax_b,
     )
 
-    # ── c: IG vertical grouped bar ───────────────────────────────────────────
+    # ── C: IG vertical grouped bar ───────────────────────────────────────────
     plot_grouped_bar_on_ax(
         ax_c, ig["means_phase"], ig["sems_phase"], ig["pvals_corr"],
-        panel_label="c", title="Integrated Gradient",
+        panel_label="C", title="Integrated Gradient",
         ylim_top=0.42, ylim_bottom=0,
     )
 
-    # ── d: Occlusion vertical grouped bar ────────────────────────────────────
+    # ── D: Occlusion vertical grouped bar ────────────────────────────────────
     plot_grouped_bar_on_ax(
         ax_d, oc["means_phase"], oc["sems_phase"], oc["pvals_corr"],
-        panel_label="d", title="Occlusion",
+        panel_label="D", title="Occlusion",
         ylim_top=0.42, ylim_bottom=-0.1,
     )
 
