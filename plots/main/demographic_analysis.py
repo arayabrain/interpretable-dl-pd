@@ -3,6 +3,10 @@
 Demographic analysis: Age (t-test) and Sex distribution (chi-squared test)
 for PD handwriting biomarker study
 
+Effect sizes are reported with 95% CIs, in the same direction as the tests
+(CTL - PD): mean age difference, Cohen's d, difference in the proportion of
+males and the odds ratio.
+
 Participant data are not part of this repository. Pass a CSV file with one
 row per participant and the following columns:
 
@@ -19,6 +23,66 @@ import csv
 
 import numpy as np
 from scipy import stats
+
+
+Z_95 = stats.norm.ppf(0.975)
+
+
+def mean_diff_ci(x, y, equal_var=True, conf=0.95):
+    """Mean difference x - y with its CI (Student or Welch), matching stats.ttest_ind(x, y)."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    nx, ny = len(x), len(y)
+    vx, vy = np.var(x, ddof=1), np.var(y, ddof=1)
+    diff = np.mean(x) - np.mean(y)
+    if equal_var:
+        df = nx + ny - 2
+        sp2 = ((nx - 1) * vx + (ny - 1) * vy) / df
+        se = np.sqrt(sp2 * (1 / nx + 1 / ny))
+    else:
+        se = np.sqrt(vx / nx + vy / ny)
+        df = (vx / nx + vy / ny) ** 2 / ((vx / nx) ** 2 / (nx - 1) + (vy / ny) ** 2 / (ny - 1))
+    tcrit = stats.t.ppf(0.5 + conf / 2, df)
+    return diff, diff - tcrit * se, diff + tcrit * se
+
+
+def cohens_d_ci(x, y):
+    """Cohen's d (x - y, pooled SD), Hedges' g, and a normal-approximation 95% CI for d."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    nx, ny = len(x), len(y)
+    sp = np.sqrt(((nx - 1) * np.var(x, ddof=1) + (ny - 1) * np.var(y, ddof=1)) / (nx + ny - 2))
+    d = (np.mean(x) - np.mean(y)) / sp
+    g = d * (1 - 3 / (4 * (nx + ny) - 9))
+    se = np.sqrt((nx + ny) / (nx * ny) + d ** 2 / (2 * (nx + ny)))
+    return d, g, d - Z_95 * se, d + Z_95 * se
+
+
+def proportion_diff_ci(k1, n1, k2, n2):
+    """Difference in proportions k1/n1 - k2/n2 with Wald and Newcombe (Wilson score) 95% CIs."""
+    p1, p2 = k1 / n1, k2 / n2
+    diff = p1 - p2
+    se = np.sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2)
+
+    def wilson(k, n):
+        p = k / n
+        centre = (p + Z_95 ** 2 / (2 * n)) / (1 + Z_95 ** 2 / n)
+        half = Z_95 * np.sqrt(p * (1 - p) / n + Z_95 ** 2 / (4 * n ** 2)) / (1 + Z_95 ** 2 / n)
+        return centre - half, centre + half
+
+    l1, u1 = wilson(k1, n1)
+    l2, u2 = wilson(k2, n2)
+    newcombe = (diff - np.sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2),
+                diff + np.sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2))
+    return diff, (diff - Z_95 * se, diff + Z_95 * se), newcombe
+
+
+def odds_ratio_ci(table):
+    """Sample odds ratio of a 2x2 table (same as stats.fisher_exact) with Woolf (log) 95% CI."""
+    (a, b), (c, d) = np.asarray(table, dtype=float)
+    if 0 in (a, b, c, d):
+        a, b, c, d = a + 0.5, b + 0.5, c + 0.5, d + 0.5  # Haldane-Anscombe correction
+    or_ = (a * d) / (b * c)
+    se = np.sqrt(1 / a + 1 / b + 1 / c + 1 / d)
+    return or_, np.exp(np.log(or_) - Z_95 * se), np.exp(np.log(or_) + Z_95 * se)
 
 
 def load_demographics(csv_path):
@@ -121,6 +185,17 @@ u_stat, p_u = stats.mannwhitneyu(ctl_age, pd_age, alternative='two-sided')
 print(f"\nMann-Whitney U test (non-parametric):")
 print(f"  U = {u_stat:.1f}, p = {p_u:.4f}")
 
+# Effect sizes and 95% CIs (same direction as the t-tests: CTL - PD)
+diff_eq, lo_eq, hi_eq = mean_diff_ci(ctl_age, pd_age, equal_var=True)
+diff_w, lo_w, hi_w = mean_diff_ci(ctl_age, pd_age, equal_var=False)
+d, g, d_lo, d_hi = cohens_d_ci(ctl_age, pd_age)
+r_rb = 2 * u_stat / (len(ctl_age) * len(pd_age)) - 1  # rank-biserial correlation, positive when CTL > PD
+print(f"\nEffect size and 95% CI (CTL - PD):")
+print(f"  Mean difference = {diff_eq:.2f} years, 95% CI {lo_eq:.2f} to {hi_eq:.2f} (pooled SD, as in the t-test)")
+print(f"  Mean difference = {diff_w:.2f} years, 95% CI {lo_w:.2f} to {hi_w:.2f} (Welch)")
+print(f"  Cohen's d = {d:.2f}, 95% CI {d_lo:.2f} to {d_hi:.2f}; Hedges' g = {g:.2f}")
+print(f"  Rank-biserial correlation (Mann-Whitney) = {r_rb:.2f}")
+
 # ============================================================
 # 3. Sex distribution: Chi-squared test
 # ============================================================
@@ -151,6 +226,19 @@ odds, p_fisher = stats.fisher_exact(table)
 print(f"\nFisher's exact test:")
 print(f"  Odds ratio = {odds:.4f}, p = {p_fisher:.4f}")
 
+# Effect sizes and 95% CIs (same direction as the table: CTL vs PD, outcome = male)
+n_ctl, n_pd = ctl_m + ctl_f, pd_m + pd_f
+p_diff, wald_ci, newcombe_ci = proportion_diff_ci(ctl_m, n_ctl, pd_m, n_pd)
+or_, or_lo, or_hi = odds_ratio_ci(table)
+cramers_v = np.sqrt(chi2 / table.sum())  # 2x2 table: Cramer's V = phi
+print(f"\nEffect size and 95% CI (CTL vs PD, proportion of males):")
+print(f"  Males: CTL {100 * ctl_m / n_ctl:.1f}%, PD {100 * pd_m / n_pd:.1f}%")
+print(f"  Difference (CTL - PD) = {100 * p_diff:.1f} percentage points, "
+      f"95% CI {100 * newcombe_ci[0]:.1f} to {100 * newcombe_ci[1]:.1f} (Newcombe), "
+      f"{100 * wald_ci[0]:.1f} to {100 * wald_ci[1]:.1f} (Wald)")
+print(f"  Odds ratio (male, CTL vs PD) = {or_:.2f}, 95% CI {or_lo:.2f} to {or_hi:.2f} (Woolf)")
+print(f"  Cramer's V (phi) = {cramers_v:.2f}")
+
 # ============================================================
 # 4. Summary text
 # ============================================================
@@ -158,6 +246,6 @@ print("\n" + "=" * 60)
 print("SUMMARY TEXT")
 print("=" * 60)
 print(f"""
-Age: t = {t_eq:.2f}, p = {p_t_eq:.3f} (independent-samples t-test)
-Sex distribution: χ² = {chi2:.2f}, p = {p_chi2:.3f} (chi-squared test)
+Age: mean difference (CTL - PD) {diff_eq:.1f} years, 95% CI {lo_eq:.1f} to {hi_eq:.1f}; Cohen's d = {d:.2f} (95% CI {d_lo:.2f} to {d_hi:.2f}); t({len(ctl_age) + len(pd_age) - 2}) = {t_eq:.2f}, p = {p_t_eq:.3f} (independent-samples t-test)
+Sex distribution: difference in proportion of males (CTL - PD) {100 * p_diff:.0f} percentage points, 95% CI {100 * newcombe_ci[0]:.0f} to {100 * newcombe_ci[1]:.0f}; odds ratio {or_:.2f} (95% CI {or_lo:.2f} to {or_hi:.2f}); χ²({dof}) = {chi2:.2f}, p = {p_chi2:.3f} (chi-squared test)
 """)
