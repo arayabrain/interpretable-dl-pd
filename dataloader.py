@@ -59,6 +59,31 @@ MAX_ZERO_SEQ_LEN = 200
 MIN_MOUNTAIN_LEN = 10
 
 
+# Participant ID at the start of a file name, after an optional numbering prefix:
+# "CTL1_SMP_..._【task2】.csv" or "【31】_CTL1_SMP_..._【task2】.csv"
+PARTICIPANT_PATTERN = re.compile(r"(?:【\d+】_?)?(PD|CTL)(\d+)")
+
+
+def parse_participant(path):
+    """Read class and participant number from a CSV file name.
+
+    Args:
+        path (str): Path or file name of a recording.
+
+    Returns:
+        tuple[str, int] | None: e.g. ``("PD", 7)``, or ``None`` if the name does not
+            start with a participant ID.
+    """
+    m = PARTICIPANT_PATTERN.match(os.path.basename(path))
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def parse_task(path):
+    """Read the task number from a CSV file name (``None`` if there is none)."""
+    m = re.search(r"task\s*(\d+)", os.path.basename(path).lower())
+    return int(m.group(1)) if m else None
+
+
 # Augmentation helpers: jitter, scaling, time warp
 def jitter(x, sigma=0.03):
     noise = np.random.normal(0, sigma, x.shape)
@@ -188,6 +213,10 @@ def feature_name_flexibility(df):
  
     Canonical names produced:
         Pressure, AccelX, AccelY, AccelZ, GyroX, GyroY, GyroZ
+
+    A column is left alone if its canonical name is already in the table, or if it is
+    a derived feature (e.g. "AccelX*AccelY*AccelZ", "AccelXY"). Renaming those would
+    create several columns with the same name.
  
     Args:
         df (pd.DataFrame): Raw DataFrame loaded from a CSV file.
@@ -223,7 +252,15 @@ def feature_name_flexibility(df):
             elif col_lower.endswith("z"):
                 rename_map[col] = "GyroZ"
 
+    rename_map = {
+        col: name for col, name in rename_map.items()
+        if name not in df.columns and not is_derived_column(col)
+    }
     return df.rename(columns=rename_map)
+
+def is_derived_column(col):
+    """True for products and magnitudes of several axes, e.g. "AccelX*AccelY" or "AccelXY"."""
+    return re.search(r"[*^]|_mul|[xyz]{2,}$", col.lower()) is not None
 
 def add_calc_features(df):
     """Append pairwise-product and magnitude features for accel and gyro axes.
@@ -439,11 +476,11 @@ def compute_task_chunks(task, file_basename):
     if task not in (6,7,8,9):
         return {1:10, 2:10, 4:4, 5:5}.get(task, 1)
 
-    m = re.match(r"(PD|CTL)(\d+)", file_basename)
+    participant = parse_participant(file_basename)
 
-    if not m:
+    if participant is None:
         return 10  # default
-    file_num = int(m.group(2))
+    file_num = participant[1]
 
     if 1 <= file_num <= 12:
         return 17
@@ -557,9 +594,44 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
     return mountains
 
 
+def load_test_list(path):
+    """Read the recordings of a fixed test set.
+
+    Args:
+        path (str): CSV file with the columns ``participant`` (e.g. "PD999") and ``task``
+            (e.g. 2), one row per test recording. The row order is the evaluation order.
+            It holds participant IDs: keep it outside ``data/`` and do not commit it.
+
+    Returns:
+        list[tuple[tuple[str, int], int]]: e.g. ``[(("PD", 999), 2), ...]``.
+    """
+    df = pd.read_csv(path)
+    keys = [(parse_participant(p), int(t)) for p, t in zip(df["participant"], df["task"])]
+    if any(participant is None for participant, _ in keys):
+        raise ValueError(f"{path}: participants must look like PD7 or CTL12")
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"{path}: the same recording is listed more than once")
+    return keys
+
+def split_by_test_list(file_samples, test_list):
+    """Put the listed recordings into the test set, in list order, and the rest into training."""
+    by_key = {}
+    for sample in file_samples:
+        key = (parse_participant(sample[0]), sample[2])
+        if key in by_key:
+            raise ValueError("Two files belong to the same participant and task; the test list is ambiguous")
+        by_key[key] = sample
+    missing = [key for key in test_list if key not in by_key]
+    if missing:
+        raise ValueError(f"{len(missing)} of {len(test_list)} recordings in the test list were not found in the data")
+    test_keys = set(test_list)
+    train_files = [sample for key, sample in by_key.items() if key not in test_keys]
+    return train_files, [by_key[key] for key in test_list]
+
+
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
-                                  data_dir=None, pressure_threshold=15.0, augmentation=False):
+                                  data_dir=None, pressure_threshold=15.0, augmentation=False, test_list=None):
     """Walk root_dir and build train/test :class:`ZebraWritingDataset` objects.
  
     This discovers all CSV files, slices them into chunks according to the chosen
@@ -584,6 +656,8 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             (informational; not used for file lookup — *root_dir* is used instead).
         pressure_threshold (float): Values <= this are treated as pen-up / silence.
         augmentation (bool): Enable augmentation for the training set.
+        test_list (list | None): Fixed test recordings from :func:`load_test_list`.
+            If given, *test_ratio* is ignored and all other files are used for training.
  
     Returns:
         tuple[:class:`ZebraWritingDataset`, :class:`ZebraWritingDataset`]:
@@ -602,32 +676,34 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             if not file.lower().endswith(".csv"):
                 continue
 
-            basename = file
             f = os.path.join(root, file)
 
             # determine class from fname
-            if basename.startswith("PD"):
-                label_id = label_map["PD"]
-            elif basename.startswith("CTL"):
-                label_id = label_map["CTL"]
-            else:
+            participant = parse_participant(file)
+            if participant is None:
                 continue # skip if no PD, CTL head
+            label_id = label_map[participant[0]]
 
             # detect task
-            m = re.search(r"task\s*(\d+)", basename.lower())
-            if not m:
+            task = parse_task(file)
+            if task is None:
                 continue
-            task = int(m.group(1))
             if tasks is not None and task not in tasks:
                 continue
 
             all_file_samples.append((f, label_id, task))
 
     # split train test, file level
-    np.random.shuffle(all_file_samples)
-    split_idx = int(len(all_file_samples) * (1 - test_ratio))
-    train_files = all_file_samples[:split_idx]
-    test_files = all_file_samples[split_idx:]
+    # os.walk returns files in an order that depends on the machine, so sort them first:
+    # the same seed then gives the same split everywhere
+    all_file_samples.sort()
+    if test_list is not None:
+        train_files, test_files = split_by_test_list(all_file_samples, test_list)
+    else:
+        np.random.shuffle(all_file_samples)
+        split_idx = int(len(all_file_samples) * (1 - test_ratio))
+        train_files = all_file_samples[:split_idx]
+        test_files = all_file_samples[split_idx:]
 
     def generate_chunk_samples(file_list):
         """Convert a list of (file, label, task) tuples into sequence samples.
@@ -708,7 +784,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             df = pd.read_csv(path)
             df = feature_name_flexibility(df)
             df = add_calc_features(df)
-            x = df[feature_cols].values[start:end]
+            x = df[feature_cols].values[start:end].copy()  # a view would keep the whole file in memory
             all_train_data.append(x)
         if len(all_train_data) > 0:
             all_train_data = np.vstack(all_train_data)
@@ -781,11 +857,12 @@ def collate_fn(batch, pad_type="zero"):
     return sequences_padded, labels, file_names, pads
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0, augmentation=False):
+                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0, augmentation=False,
+                    test_list=None):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
-        data_dir=root_dir, pressure_threshold=pressure_threshold, augmentation=augmentation
+        data_dir=root_dir, pressure_threshold=pressure_threshold, augmentation=augmentation, test_list=test_list
     )
     """Build datasets and wrap in DataLoaders.
  
@@ -803,6 +880,7 @@ def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_
         segment_type (str): Mountain phase for v5 (``"rising"``/``"middle"``/``"falling"``).
         pressure_threshold (float): Silence threshold.
         augmentation (bool): Enable augmentation on the training loader.
+        test_list (list | None): Fixed test recordings from :func:`load_test_list`.
  
     Returns:
         tuple[:class:`DataLoader` | None, :class:`DataLoader`]:

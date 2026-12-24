@@ -33,3 +33,4 @@ plots/supplementary/train_log_analysis/plots/
 plots/supplementary/train_log_analysis/*.csv
 plots/supplementary/train_log_analysis/*.png
 demographics*.csv
+test_recordings*.csv

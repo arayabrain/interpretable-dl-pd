@@ -79,7 +79,7 @@ Figure and table numbers follow the submitted manuscript and may change during r
 | Fig. 1 | Sensor pen, processing pipeline and stroke phases | No script (illustration). The rising / horizontal / falling split shown in the figure is implemented in `split_mountain_for_dataloader()` in `dataloader.py` | - |
 | Fig. 2a, 2b | Feature ranking over all stroke phases (a: IG, b: Occlusion) with pairwise Wilcoxon tests | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels a, b) | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
 | Fig. 2c, 2d | Attribution scores per stroke phase (c: IG, d: Occlusion) | Same two scripts → `Fig2_combined` (panels c, d), `Fig_stat_<method>_Wilcoxon` | Same as Fig. 2a, 2b |
-| Fig. 3a | Classification accuracy per task | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
+| Fig. 3a | Classification accuracy per task with 95% CIs | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
 | Fig. 3b, 3c | Feature x task attribution heatmaps (b: IG, c: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
 | Suppl. Fig. S1 | Handwriting task sheets | No script | - |
 | Suppl. Fig. S2 | Model comparison (test accuracy curves) | 1. One training run per model (`model` in `configs/config.yaml`) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with the default `LOG_DIRS` | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
@@ -106,7 +106,7 @@ pip install -r requirements.txt
 
 ### Save dataset
 
-Note: dataset classifies CTL, PD by filename (files starting with CTL → CTL class, starting with PD → PD class )
+Note: dataset classifies CTL, PD by filename (files starting with CTL → CTL class, starting with PD → PD class ). A numbering prefix such as `【31】_` before CTL / PD is allowed.
 
 ```bash
 # Save dataset csvs to data folder:
@@ -298,16 +298,28 @@ python plot_fig3.py --data-dir Fig3Data --out Fig3_heatmaps.png --title "Attribu
 
 - Find the script `task_rank.py` inside the folder `plots/main`.
 
-- Edit `model_path` and `config_path` in `task_rank.py` to point to the model you want to analyze.
-
-- Then run:
+- Pass the model weights, the `config.yaml` saved with them and the list of test recordings:
 
 ```bash
 cd plots/main
-python task_rank.py
+python task_rank.py --model /path/to/model.pth --config /path/to/config.yaml --test-list /path/to/test_recordings.csv
 ```
 
-Task rank plot `task_accuracies_plot.png` will be saved inside `plots/main/task_rank_results` folder.
+- The test list is a CSV file with one row per test recording and the columns `participant` and `task`, in the order in which the recordings are evaluated:
+
+```
+participant,task
+PD999,2
+CTL999,8
+```
+
+- The test list contains participant IDs, so it is not part of this repository. Keep it outside the `data/` folder and do not commit it. Without `--test-list`, the script makes a new random split, which can contain recordings that the model was trained on; the accuracies are then too high.
+
+- The 95% CIs come from resampling the test participants of each task with replacement (2,000 iterations).
+
+- `min_len`, `max_len` and `pressure_threshold` are read from the config. If the config does not have them, the values used for the paper are taken (5, 800 and 0).
+
+- Results are saved in `plots/main/task_rank_results/`: `task_accuracies.csv` (accuracy, CI, number of segments and participants per task) and `task_accuracies_plot.tiff`.
 
 <br>
 
