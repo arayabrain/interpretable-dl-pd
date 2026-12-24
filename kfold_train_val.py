@@ -20,7 +20,6 @@ Workflow overview:
 """
 
 import os, sys
-import re
 from datetime import datetime
 from collections import defaultdict
 from functools import partial
@@ -47,6 +46,7 @@ from dataloader import (
     split_dataset_all_zero_chunks,
     add_calc_features,
     feature_name_flexibility,
+    PARTICIPANT_PATTERN,
     make_bucket_loader,
 )
 
@@ -76,7 +76,7 @@ def get_participant_id(path):
         str: Participant ID string (e.g. ``"PD7"`` or ``"CTL12"``).
     """
     fname = os.path.basename(path)
-    m = re.match(r"(PD|CTL)(\d+)", fname)
+    m = PARTICIPANT_PATTERN.match(fname)
     if not m:
         raise ValueError(f"Cannot parse participant ID from {fname}")
     return f"{m.group(1)}{m.group(2)}"

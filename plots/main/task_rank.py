@@ -1,14 +1,11 @@
 # Usage: python task_rank.py
 import os
 import sys
-import re
 import torch
 import yaml
-import math
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-from torch.utils.data import DataLoader, Subset
 
 # This script lives in plots/main. Add the repository root to the import path so that
 # dataloader.py and models/ can be imported, and use it to locate the data.
@@ -22,8 +19,7 @@ from models import BiLSTMAttentionClassifier
 from models import TransformerClassifier
 from models import LSTMCNNClassifier
 from models import ConvBlockClassifier
-from dataloader import get_dataloaders, ZebraWritingDataset
-from dataloader import collate_fn
+from dataloader import get_dataloaders, parse_task
 
 # output directory
 OUTPUT_DIR = os.path.join(SCRIPT_DIR, "task_rank_results")
@@ -93,53 +89,34 @@ train_loader, test_loader = get_dataloaders(
     tasks=config["tasks"]
 )
 
-# Attach task_id to each sample in test_dataset
+# Evaluate the whole test set once, then group the predictions by task. Batches are padded to
+# their longest segment, so a loader per task would change the padding and some predictions.
 test_dataset = test_loader.dataset
-task_ids = []
-for sample in test_dataset.samples:
-    path = sample[0]
-    m = re.search(r"【task(\d+)】", os.path.basename(path))
-    task_ids.append(int(m.group(1)) if m else -1)
+correct = []
+with torch.no_grad():
+    for x_batch, y_batch, _, pads in test_loader:
+        outputs = model(x_batch.to(device).float(), pads)
+        correct.extend((outputs.argmax(dim=1).cpu() == y_batch).tolist())
 
-# filter dataset by task
-def get_task_subset(dataset, task_ids, task_id):
-    indices = [i for i, t in enumerate(task_ids) if t == task_id]
-    if not indices:
-        return None, []
-    return DataLoader(
-        Subset(dataset, indices),
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_fn
-    ), [dataset.samples[i][0] for i in indices]
+correct = np.array(correct)
+paths = [sample[0] for sample in test_dataset.samples] # the test loader is not shuffled
+task_ids = np.array([parse_task(p) for p in paths])
 
 tasks = list(range(1,16)) # list of tasks to be ranked
 results = []
 files_per_task = []
 
 for task_id in tasks:
-    print(f"Evaluating task {task_id}...")
-    task_loader, task_files = get_task_subset(test_dataset, task_ids, task_id)
-    if task_loader is None:
+    indices = np.where(task_ids == task_id)[0]
+    if len(indices) == 0:
         print(f"No test data for task {task_id}")
         results.append({"task": task_id, "accuracy": np.nan})  # store as NaN instead of string
         continue
 
-    correct = 0
-    total = 0
-    with torch.no_grad():
-        for x_batch, y_batch, _, pads in task_loader:
-            x_batch = x_batch.to(device).float()
-            y_batch = y_batch.to(device).long()
-            outputs = model(x_batch, pads)
-            _, preds = torch.max(outputs, dim=1)
-            correct += (preds == y_batch).sum().item()
-            total += y_batch.size(0)
-
-    accuracy = correct / total if total > 0 else 0
+    accuracy = correct[indices].mean()
     print(f"Task {task_id} accuracy: {accuracy:.4f}")
     results.append({"task": task_id, "accuracy": accuracy})
-    files_per_task.extend([{"task": task_id, "file": f} for f in task_files])
+    files_per_task.extend([{"task": task_id, "file": paths[i]} for i in indices])
 
 # save csv
 df_results = pd.DataFrame(results)

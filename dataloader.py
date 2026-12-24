@@ -59,6 +59,31 @@ MAX_ZERO_SEQ_LEN = 200
 MIN_MOUNTAIN_LEN = 10
 
 
+# Participant ID at the start of a file name, after an optional numbering prefix:
+# "CTL1_SMP_..._【task2】.csv" or "【31】_CTL1_SMP_..._【task2】.csv"
+PARTICIPANT_PATTERN = re.compile(r"(?:【\d+】_?)?(PD|CTL)(\d+)")
+
+
+def parse_participant(path):
+    """Read class and participant number from a CSV file name.
+
+    Args:
+        path (str): Path or file name of a recording.
+
+    Returns:
+        tuple[str, int] | None: e.g. ``("PD", 7)``, or ``None`` if the name does not
+            start with a participant ID.
+    """
+    m = PARTICIPANT_PATTERN.match(os.path.basename(path))
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def parse_task(path):
+    """Read the task number from a CSV file name (``None`` if there is none)."""
+    m = re.search(r"task\s*(\d+)", os.path.basename(path).lower())
+    return int(m.group(1)) if m else None
+
+
 # Augmentation helpers: jitter, scaling, time warp
 def jitter(x, sigma=0.03):
     noise = np.random.normal(0, sigma, x.shape)
@@ -188,6 +213,10 @@ def feature_name_flexibility(df):
  
     Canonical names produced:
         Pressure, AccelX, AccelY, AccelZ, GyroX, GyroY, GyroZ
+
+    A column is left alone if its canonical name is already in the table, or if it is
+    a derived feature (e.g. "AccelX*AccelY*AccelZ", "AccelXY"). Renaming those would
+    create several columns with the same name.
  
     Args:
         df (pd.DataFrame): Raw DataFrame loaded from a CSV file.
@@ -223,7 +252,15 @@ def feature_name_flexibility(df):
             elif col_lower.endswith("z"):
                 rename_map[col] = "GyroZ"
 
+    rename_map = {
+        col: name for col, name in rename_map.items()
+        if name not in df.columns and not is_derived_column(col)
+    }
     return df.rename(columns=rename_map)
+
+def is_derived_column(col):
+    """True for products and magnitudes of several axes, e.g. "AccelX*AccelY" or "AccelXY"."""
+    return re.search(r"[*^]|_mul|[xyz]{2,}$", col.lower()) is not None
 
 def add_calc_features(df):
     """Append pairwise-product and magnitude features for accel and gyro axes.
@@ -439,11 +476,11 @@ def compute_task_chunks(task, file_basename):
     if task not in (6,7,8,9):
         return {1:10, 2:10, 4:4, 5:5}.get(task, 1)
 
-    m = re.match(r"(PD|CTL)(\d+)", file_basename)
+    participant = parse_participant(file_basename)
 
-    if not m:
+    if participant is None:
         return 10  # default
-    file_num = int(m.group(2))
+    file_num = participant[1]
 
     if 1 <= file_num <= 12:
         return 17
@@ -602,28 +639,27 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             if not file.lower().endswith(".csv"):
                 continue
 
-            basename = file
             f = os.path.join(root, file)
 
             # determine class from fname
-            if basename.startswith("PD"):
-                label_id = label_map["PD"]
-            elif basename.startswith("CTL"):
-                label_id = label_map["CTL"]
-            else:
+            participant = parse_participant(file)
+            if participant is None:
                 continue # skip if no PD, CTL head
+            label_id = label_map[participant[0]]
 
             # detect task
-            m = re.search(r"task\s*(\d+)", basename.lower())
-            if not m:
+            task = parse_task(file)
+            if task is None:
                 continue
-            task = int(m.group(1))
             if tasks is not None and task not in tasks:
                 continue
 
             all_file_samples.append((f, label_id, task))
 
     # split train test, file level
+    # os.walk returns files in an order that depends on the machine, so sort them first:
+    # the same seed then gives the same split everywhere
+    all_file_samples.sort()
     np.random.shuffle(all_file_samples)
     split_idx = int(len(all_file_samples) * (1 - test_ratio))
     train_files = all_file_samples[:split_idx]
@@ -708,7 +744,7 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             df = pd.read_csv(path)
             df = feature_name_flexibility(df)
             df = add_calc_features(df)
-            x = df[feature_cols].values[start:end]
+            x = df[feature_cols].values[start:end].copy()  # a view would keep the whole file in memory
             all_train_data.append(x)
         if len(all_train_data) > 0:
             all_train_data = np.vstack(all_train_data)
