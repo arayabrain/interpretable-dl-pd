@@ -89,27 +89,27 @@ def predict(model, loader, device):
     })
 
 
-def bootstrap_ci(df, n_boot, seed):
+def bootstrap_ci(df, n_boot, rng):
     """95% CI of the accuracy of one task, resampling its test participants with replacement.
 
     Segments of one participant are not independent, so participants are resampled and all
     segments of a drawn participant are kept together.
     """
     per_participant = df.groupby("participant")["correct"].agg(["sum", "count"]).to_numpy()
-    rng = np.random.default_rng(seed)
     draws = rng.integers(0, len(per_participant), size=(n_boot, len(per_participant)))
     n_correct, n_segments = per_participant[draws].sum(axis=1).T
     return np.percentile(n_correct / n_segments, [2.5, 97.5])
 
 
 def summarise(predictions, tasks, n_boot, seed):
+    rng = np.random.default_rng(seed)
     rows = []
-    for task in tasks:
+    for task in sorted(tasks):  # one generator, ascending tasks: the random numbers of the paper
         df = predictions[predictions["task"] == task]
         if df.empty:
             print(f"No test data for task {task}")
             continue
-        low, high = bootstrap_ci(df, n_boot, seed)
+        low, high = bootstrap_ci(df, n_boot, rng)
         rows.append({
             "task": task, "accuracy": df["correct"].mean(), "ci_low": low, "ci_high": high,
             "n_segments": len(df), "n_participants": df["participant"].nunique(),
