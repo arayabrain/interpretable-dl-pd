@@ -271,6 +271,7 @@ python plots/main/paper_attributions.py Occlusion --device cuda:0
 
 - It saves to `plots/main` (or `--out-dir`):
   - `Fig2a_IG_phases.npz` / `Fig2b_Occlusion_phases.npz` - the input of `stat_test_barplot.py`,
+  - `Fig3Data/Fig3b_IG_tasks.npz` / `Fig3Data/Fig3c_Occlusion_tasks.npz` - the input of `plot_fig3.py`,
   - `paper_attributions_<method>.npz` - every correctly classified test stroke with its time-averaged attribution, participant, task and label, and the per-phase attribution.
 
   All of them contain participant IDs, so do not commit or share them.
@@ -318,9 +319,16 @@ cp attribution_plots/Occlusion/overall_*/attribution_phases.npz Fig2b_Occlusion_
 
 - Find the script `plot_fig3.py` inside the folder `plots/main`.
 
-- It averages the task-wise attribution scores over strokes and draws the feature x task heatmaps for IG and Occlusion side by side.
+- For each task, it averages the attribution scores first within each participant (using the `task<N>_subjects` arrays) and then across participants, the same unit as in Figure 2. It draws the feature x task heatmaps for IG and Occlusion side by side, with the number of participants of each task.
 
-- Copy the two `attribution_tasks.npz` files into one folder under the names the script expects, then run:
+- For the paper, first run `paper_attributions.py` once with `IG` and once with `Occlusion` (see [Recompute the attribution scores of the paper](#recompute-the-attribution-scores-of-the-paper)). It saves the two input files to `plots/main/Fig3Data/`. Then run:
+
+```bash
+cd plots/main
+python plot_fig3.py --data-dir Fig3Data --out Fig3_heatmaps.png --title "Attribution scores per task"
+```
+
+- To analyze another model with the current code instead, run `analyze_features.py` once with `ATTRIBUTION = "IG"` and once with `ATTRIBUTION = "Occlusion"` (set `ZERO_CLIP_OCC = True` for the clipping used in the paper), and copy the two `attribution_tasks.npz` files into one folder under the names the script expects:
 
 ```bash
 cd plots/main

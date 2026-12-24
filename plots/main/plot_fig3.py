@@ -4,6 +4,10 @@
 プロジェクトフォルダごと別 PC にコピーしても引数なしで動作する。
 別の場所のデータを描きたい場合は --base / --data-dir / --out / --title で上書きする。
 
+集計は Fig 2 (stat_test_barplot.py) と同じく被験者単位: まず被験者ごとにストロークの値を
+平均し、次に被験者間で平均する。そのため npz には各タスクの値 "task<N>" と、各行の被験者 ID
+"task<N>_subjects" の両方が必要。
+
 使い方:
     python plot_fig3.py                                # 同階層の既定ペアを描画
     python plot_fig3.py --base /path/to/project_root   # 基準ディレクトリだけ差し替え
@@ -59,20 +63,30 @@ DEFAULT_PAIRS = [
 ]
 
 
-def load_matrix(npz_path: Path) -> np.ndarray:
-    """npz の各タスク配列について被験者方向 (axis=0) を平均し [feature, task] 行列にする。"""
+def participant_means(values: np.ndarray, subjects: np.ndarray) -> np.ndarray:
+    """ストローク単位の値 [stroke, feature] を被験者ごとに平均し [participant, feature] にする。"""
+    if len(values) != len(subjects):
+        raise ValueError(f"rows ({len(values)}) and subjects ({len(subjects)}) do not match")
+    return np.stack([values[subjects == s].mean(axis=0) for s in np.unique(subjects)])
+
+
+def load_matrix(npz_path: Path) -> tuple[np.ndarray, list[int]]:
+    """被験者単位の平均を [feature, task] 行列にし、タスクごとの被験者数と一緒に返す。"""
     data = np.load(npz_path)
-    cols = [data[key].mean(axis=0) for key in TASK_KEYS]
-    return np.stack(cols, axis=1)
+    missing = [f"{key}_subjects" for key in TASK_KEYS if f"{key}_subjects" not in data]
+    if missing:
+        raise KeyError(f"{npz_path} has no participant IDs ({', '.join(missing)})")
+    parts = [participant_means(data[key], data[f"{key}_subjects"]) for key in TASK_KEYS]
+    return np.stack([p.mean(axis=0) for p in parts], axis=1), [len(p) for p in parts]
 
 
-def plot_panel(ax, matrix: np.ndarray, panel_letter: str) -> None:
+def plot_panel(ax, matrix: np.ndarray, n_participants: list[int], panel_letter: str) -> None:
     """1 パネル分のヒートマップを ax に描く（viridis・白グリッド・枠線非表示）。"""
-    im = ax.imshow(matrix, cmap="viridis", aspect="auto")
+    im = ax.imshow(matrix, cmap="viridis", aspect="auto", vmin=0)
 
     # X 軸（タスク）は上側に配置
     ax.set_xticks(np.arange(len(TASK_LABELS)))
-    ax.set_xticklabels(TASK_LABELS, rotation=90)
+    ax.set_xticklabels([f"{t} (n={n})" for t, n in zip(TASK_LABELS, n_participants)], rotation=90)
     ax.xaxis.tick_top()
     ax.xaxis.set_label_position("top")
     ax.set_xlabel("Task", fontsize=12, labelpad=10)
@@ -93,7 +107,7 @@ def plot_panel(ax, matrix: np.ndarray, panel_letter: str) -> None:
     ax.grid(which="minor", color="white", linewidth=1.0)
     ax.tick_params(which="minor", length=0)
 
-    # パネル記号 (b. / c.) を左上に配置
+    # パネル記号 (B / C) を左上に配置
     ax.text(
         -0.30, 1.06, panel_letter,
         transform=ax.transAxes,
@@ -103,6 +117,7 @@ def plot_panel(ax, matrix: np.ndarray, panel_letter: str) -> None:
     # カラーバー（外枠線は消す）
     cbar = ax.figure.colorbar(im, ax=ax, fraction=0.04, pad=0.02)
     cbar.outline.set_visible(False)
+    cbar.set_label("Mean attribution across participants")
 
 
 def make_figure(data_dir: Path, out_path: Path, suptitle: str) -> None:
@@ -113,12 +128,12 @@ def make_figure(data_dir: Path, out_path: Path, suptitle: str) -> None:
     # 出力先の親ディレクトリは無ければ作成（別 PC で初回実行のとき用）
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    ig_mat = load_matrix(data_dir / "Fig3b_IG_tasks.npz")
-    occ_mat = load_matrix(data_dir / "Fig3c_Occlusion_tasks.npz")
+    ig_mat, ig_n = load_matrix(data_dir / "Fig3b_IG_tasks.npz")
+    occ_mat, occ_n = load_matrix(data_dir / "Fig3c_Occlusion_tasks.npz")
 
     fig, axes = plt.subplots(1, 2, figsize=(15, 8))
-    plot_panel(axes[0], ig_mat, "b.")
-    plot_panel(axes[1], occ_mat, "c.")
+    plot_panel(axes[0], ig_mat, ig_n, "B")
+    plot_panel(axes[1], occ_mat, occ_n, "C")
 
     fig.suptitle(suptitle, fontsize=14, y=1.02)
     fig.tight_layout()
