@@ -1,5 +1,5 @@
 """
-Recompute the attribution scores used for the paper's Fig. 2 (IG and Occlusion).
+Recompute the attribution scores used for the paper's Fig. 2 and Fig. 3B-C (IG and Occlusion).
 
 The model analyzed in the paper (ConvBlockClassifier_v1_256_epoch200) was trained and
 evaluated with an earlier version of the code and an earlier export of the CSV files. The
@@ -43,7 +43,9 @@ Outputs (in --out-dir, default plots/main; *.npz is git-ignored):
     attribution ("rising" / "middle" / "falling", "*_signed", and "*_row" = row in "overall").
   - Fig2a_IG_phases.npz or Fig2b_Occlusion_phases.npz - the input of stat_test_barplot.py
     (|attribution| per phase and the "*_subjects" arrays).
-Both files contain participant IDs: do not commit or share them.
+  - Fig3Data/Fig3b_IG_tasks.npz or Fig3Data/Fig3c_Occlusion_tasks.npz - the input of
+    plot_fig3.py ("overall" per task and the "task<N>_subjects" arrays).
+All of them contain participant IDs: do not commit or share them.
 """
 import argparse
 import glob
@@ -69,6 +71,7 @@ LOADER_COMMIT = "a6f3e9e"  # dataloader.py and models/ used to train and evaluat
 PHASE_COMMIT = "dfd4a75"   # split_mountain_for_dataloader() used for the paper's stroke phases
 PHASES = ["rising", "middle", "falling"]  # middle = horizontal phase
 FIG2_NAMES = {"IG": "Fig2a_IG_phases.npz", "Occlusion": "Fig2b_Occlusion_phases.npz"}
+FIG3_NAMES = {"IG": "Fig3b_IG_tasks.npz", "Occlusion": "Fig3c_Occlusion_tasks.npz"}
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
 parser.add_argument("method", choices=["IG", "Occlusion"])
@@ -262,7 +265,17 @@ fig2.update({f"{key}_subjects": out["subject"][out[f"{key}_row"]] for key in PHA
 fig2_path = os.path.join(args.out_dir, FIG2_NAMES[args.method])
 np.savez(fig2_path, **fig2)
 
+# input of plot_fig3.py
+fig3 = {}
+for t in sorted(set(task)):
+    fig3[f"task{t}"] = out["overall"][out["task"] == t]
+    fig3[f"task{t}_subjects"] = out["subject"][out["task"] == t]
+fig3_dir = os.path.join(args.out_dir, "Fig3Data")
+os.makedirs(fig3_dir, exist_ok=True)
+fig3_path = os.path.join(fig3_dir, FIG3_NAMES[args.method])
+np.savez(fig3_path, **fig3)
+
 print(f"done: correct strokes {len(overall)} (participants {len(set(subject))}), "
       f"not split into phases {n_unsplit}, phase rows "
       + ", ".join(f"{key} {len(phase[key])}" for key in PHASES) + f", total {time.time() - t0:.0f}s")
-print(f"saved {full_path}\nsaved {fig2_path}")
+print(f"saved {full_path}\nsaved {fig2_path}\nsaved {fig3_path}")
