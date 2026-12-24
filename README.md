@@ -77,10 +77,10 @@ Figure and table numbers follow the submitted manuscript and may change during r
 |----------------|---------|-------------|------------|
 | Table 1 | Participant characteristics, group comparison of age and sex | `plots/main/demographic_analysis.py` | [Compare age and sex between groups](#compare-age-and-sex-between-groups) |
 | Figure 1 | Sensor pen, processing pipeline and stroke phases | No script (illustration). The rising / horizontal / falling split shown in the figure is implemented in `split_mountain_for_dataloader()` in `dataloader.py` | - |
-| Figure 2A, 2B | Feature ranking over all stroke phases (a: IG, b: Occlusion) with pairwise Wilcoxon tests | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels a, b) | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
-| Figure 2C, 2D | Attribution scores per stroke phase (c: IG, d: Occlusion) | Same two scripts → `Fig2_combined` (panels c, d), `Fig_stat_<method>_Wilcoxon` | Same as Figure 2A, 2B |
-| Figure 3A | Classification accuracy per task | `plots/main/task_rank.py` → `task_rank_results/task_accuracies_plot.tiff` | [Create task rank plot](#create-task-rank-plot) |
-| Figure 3B, 3C | Feature x task attribution heatmaps (b: IG, c: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
+| Figure 2A, 2B | Feature ranking over all stroke phases (A: IG, B: Occlusion) with Wilcoxon tests between adjacent ranks | 1. `plots/main/paper_attributions.py`, once with `IG` and once with `Occlusion` <br> 2. `plots/main/stat_test_barplot.py` → `Fig2_combined` (panels A, B) | [Recompute the attribution scores of the paper](#recompute-the-attribution-scores-of-the-paper), [Run statistical tests](#run-statistical-tests-and-create-attribution-figures) |
+| Figure 2C, 2D | Attribution scores per stroke phase (C: IG, D: Occlusion) with Friedman tests across phases | Same two scripts → `Fig2_combined` (panels C, D), `Fig_stat_<method>_Friedman` | Same as Figure 2A, 2B |
+| Figure 3A | Classification accuracy per task with 95% CIs | `plots/main/paper_task_accuracy.py` → `task_rank_results/Fig3a_task_accuracy_ci.png` | [Recompute the accuracy per task of the paper](#recompute-the-accuracy-per-task-of-the-paper) |
+| Figure 3B, 3C | Feature x task attribution heatmaps (B: IG, C: Occlusion) | 1. `plots/main/analyze_features.py`, once with `ATTRIBUTION = "IG"` and once with `"Occlusion"` <br> 2. `plots/main/plot_fig3.py` | [Create attribution plots](#create-attribution-ig-occlusion-plots), [Create heatmaps](#create-feature-vs-task-attribution-heatmaps) |
 | eFigure 1 | Handwriting task sheets | No script | - |
 | eFigure 2 | Segmentation method comparison (test accuracy curves) | 1. One training run per segmentation method (`version` in `configs/config.yaml`: 4 fixed-length, 3 word-level, 1 stroke-level) <br> 2. `plots/supplementary/train_log_analysis/plot.py` with `LOG_DIRS` / `LOG_NAMES` set to the three runs | [Plot test accuracy curves](#plot-test-accuracy-curves-from-training-logs) |
 | eFigure 3 | Examples of the segmentation methods | `plots/supplementary/sequencing_visualizations.py` (v4: fixed-length, v3: word-level, v1: stroke-level) | [Create sequencing method visualizations](#create-sequencing-method-visualizations) |
@@ -226,6 +226,7 @@ python eval_pd_prob.py --data <evaluation data folder> --config <model_config>.y
 - Find the script `analyze_features.py` inside the folder `plots/main`.
 - Place the model weights (.pth) and corresponding config.yaml to somewhere, then edit `MODEL`, `model_path`, and `config_path` in `analyze_features.py` to point to the model you want to analyze.
 - Also edit the parameter `ATTRIBUTION` to switch between Integrated Gradients (IG) and Occlusion. Explanation for other parameters are in the code comments.
+- For Occlusion, set `ZERO_CLIP_OCC = True` (the default is `False`). The paper clips the Occlusion scores at 0 at each time step before averaging over time.
 
 - Run:
 
@@ -244,6 +245,38 @@ python analyze_features.py
 
 <br>
 
+## Recompute the attribution scores of the paper
+
+- Used for Figure 2A–D and eFigure 6.
+
+- The model analyzed in the paper (`ConvBlockClassifier_v1_256_epoch200`) was trained and evaluated with an earlier version of the code and an earlier export of the CSV files. The current `dataloader.py` splits the files and the strokes differently, so `analyze_features.py` on `data/` does not give the strokes and values of the paper.
+
+- `plots/main/paper_attributions.py` recomputes them with the earlier code, which it takes from the git history (no checkout needed):
+  - `a6f3e9e`: `dataloader.py` and `models/` (file-level 85/15 train/test split, preprocessing, model class),
+  - `dfd4a75`: `split_mountain_for_dataloader()` (rising / horizontal / falling split). This commit is only on the remote branch `test_mountain_sequencing_ma5`, so fetch that branch first.
+
+- It needs
+  - the earlier CSV export in `data_/` at the repository root, as `data_/CTL/*.csv` and `data_/PD/*.csv` (another folder can be given with `--data-dir`),
+  - `saved_models/ConvBlockClassifier_v1_256_epoch200.pth` and `outputs/ConvBlockClassifier_v1_256_epoch200/config.yaml`,
+  - `data_/file_order.txt`. The earlier code shuffles the files in the order the file system lists them, so the train/test split changes from machine to machine. `file_order.txt` keeps the order of the machine where the paper's numbers were computed; copy it together with the CSV files. To create it again on that machine, add `--write-file-order`.
+
+- Run (about 3 minutes for IG and 10 minutes for Occlusion on one GPU):
+
+```bash
+python plots/main/paper_attributions.py IG        --device cuda:0
+python plots/main/paper_attributions.py Occlusion --device cuda:0
+```
+
+- The script prints the number of test files, test strokes and correctly classified strokes. For the paper they are 120, 3,100 and 2,569; other numbers mean a different split.
+
+- It saves to `plots/main` (or `--out-dir`):
+  - `Fig2a_IG_phases.npz` / `Fig2b_Occlusion_phases.npz` - the input of `stat_test_barplot.py`,
+  - `paper_attributions_<method>.npz` - every correctly classified test stroke with its time-averaged attribution, participant, task and label, and the per-phase attribution.
+
+  All of them contain participant IDs, so do not commit or share them.
+
+<br>
+
 ## Run statistical tests and create attribution figures
 
 - Used for Figure 2A–D and eFigure 6.
@@ -251,23 +284,30 @@ python analyze_features.py
 - Find the script `stat_test_barplot.py` inside the folder `plots/main`.
 
 - It reads the per-phase attribution scores of both methods and
+  - averages the stroke-level |attribution| within each participant (using the `*_subjects` arrays), so that all tests and plots use participants as the unit of analysis. The all-phase value of a participant is the mean of its three phase values,
   - ranks the 20 features by mean |attribution| and tests adjacent ranks with a paired, two-sided Wilcoxon signed-rank test (Bonferroni, k = 19),
-  - tests each feature against zero with a one-sample, one-sided Wilcoxon signed-rank test (Bonferroni, k = 20),
-  - draws the ranked bar plots and the per-phase (rising / horizontal / falling) grouped bar plots.
+  - tests each feature for a difference between the rising / horizontal / falling phases with a Friedman test (Bonferroni, k = 20), using the participants that have all three phases,
+  - compares the falling phase with each of the other two phases with a paired, two-sided Wilcoxon signed-rank test (Bonferroni, k = 40; printed to the console only),
+  - draws the ranked bar plots and the per-phase (rising / horizontal / falling) grouped bar plots (mean and SEM across participants).
 
-- Run `analyze_features.py` once with `ATTRIBUTION = "IG"` and once with `ATTRIBUTION = "Occlusion"`, then copy the two `attribution_phases.npz` files next to the script under the names it expects and create the output folders:
+- For the paper, first create `Fig2a_IG_phases.npz` and `Fig2b_Occlusion_phases.npz` in `plots/main` with `paper_attributions.py` (see [Recompute the attribution scores of the paper](#recompute-the-attribution-scores-of-the-paper)). Then create the output folders and run the script:
 
 ```bash
 cd plots/main
 mkdir -p png pdf
-cp attribution_plots/IG/overall_*/attribution_phases.npz        Fig2a_IG_phases.npz
-cp attribution_plots/Occlusion/overall_*/attribution_phases.npz Fig2b_Occlusion_phases.npz
 python stat_test_barplot.py
 ```
 
+- To analyze another model with the current code instead, run `analyze_features.py` once with `ATTRIBUTION = "IG"` and once with `ATTRIBUTION = "Occlusion"`, and copy the two `attribution_phases.npz` files next to the script under the same names:
+
+```bash
+cp attribution_plots/IG/overall_*/attribution_phases.npz        Fig2a_IG_phases.npz
+cp attribution_plots/Occlusion/overall_*/attribution_phases.npz Fig2b_Occlusion_phases.npz
+```
+
 - Test results are printed to the console. Figures are saved to `plots/main/png/` and `plots/main/pdf/`:
-  - `Fig2_combined` - 4-panel figure (a, b: feature ranking over all phases; c, d: per-phase attribution)
-  - `Fig_stat_<method>_Wilcoxon` - per-phase grouped bar plot for one method
+  - `Fig2_combined` - 4-panel figure (A, B: feature ranking over all phases, side by side; C, D: per-phase attribution, one below the other)
+  - `Fig_stat_<method>_Friedman` - per-phase grouped bar plot for one method
   - `FigS_stat_<method>_Wilcoxon_paired_<combined|rising|horizontal|falling>` - ranked bar plots (all phases / each phase)
 
 <br>
@@ -291,6 +331,24 @@ python plot_fig3.py --data-dir Fig3Data --out Fig3_heatmaps.png --title "Attribu
 ```
 
 - Relative paths are resolved from the script folder (change with `--base`). Run without arguments, the script looks for the two folders `Fig3Data_old/` and `Fig3Data_current/` and draws one figure for each (used to compare two analysis runs).
+
+<br>
+
+## Recompute the accuracy per task of the paper
+
+- Used for Figure 3A.
+
+- `plots/main/paper_task_accuracy.py` classifies the whole test set with the earlier code (`a6f3e9e`), counts the correct strokes per task and adds 95% CIs, which come from resampling the test participants of each task with replacement (2,000 iterations). `task_rank.py` uses the current `dataloader.py` and does not give the numbers of the paper.
+
+- It needs the same model, config, earlier CSV export and `file_order.txt` as `paper_attributions.py` (see [Recompute the attribution scores of the paper](#recompute-the-attribution-scores-of-the-paper)). Run:
+
+```bash
+python plots/main/paper_task_accuracy.py --device cuda:0
+```
+
+- The script prints the number of test files, test strokes and correctly classified strokes. For the paper they are 120, 3,100 and 2,569; other numbers mean a different split.
+
+- It saves `paper_task_accuracy.csv` and `Fig3a_task_accuracy_ci.png` / `.pdf` to `plots/main/task_rank_results/` (or `--out-dir`). These files contain no participant IDs.
 
 <br>
 
