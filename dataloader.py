@@ -594,44 +594,9 @@ def extract_mountains_indices(pressure, min_len=MIN_MOUNTAIN_LEN):
     return mountains
 
 
-def load_test_list(path):
-    """Read the recordings of a fixed test set.
-
-    Args:
-        path (str): CSV file with the columns ``participant`` (e.g. "PD999") and ``task``
-            (e.g. 2), one row per test recording. The row order is the evaluation order.
-            It holds participant IDs: keep it outside ``data/`` and do not commit it.
-
-    Returns:
-        list[tuple[tuple[str, int], int]]: e.g. ``[(("PD", 999), 2), ...]``.
-    """
-    df = pd.read_csv(path)
-    keys = [(parse_participant(p), int(t)) for p, t in zip(df["participant"], df["task"])]
-    if any(participant is None for participant, _ in keys):
-        raise ValueError(f"{path}: participants must look like PD7 or CTL12")
-    if len(set(keys)) != len(keys):
-        raise ValueError(f"{path}: the same recording is listed more than once")
-    return keys
-
-def split_by_test_list(file_samples, test_list):
-    """Put the listed recordings into the test set, in list order, and the rest into training."""
-    by_key = {}
-    for sample in file_samples:
-        key = (parse_participant(sample[0]), sample[2])
-        if key in by_key:
-            raise ValueError("Two files belong to the same participant and task; the test list is ambiguous")
-        by_key[key] = sample
-    missing = [key for key in test_list if key not in by_key]
-    if missing:
-        raise ValueError(f"{len(missing)} of {len(test_list)} recordings in the test list were not found in the data")
-    test_keys = set(test_list)
-    train_files = [sample for key, sample in by_key.items() if key not in test_keys]
-    return train_files, [by_key[key] for key in test_list]
-
-
 def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_ratio=0.2, tasks=None,
                                   version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising",
-                                  data_dir=None, pressure_threshold=15.0, augmentation=False, test_list=None):
+                                  data_dir=None, pressure_threshold=15.0, augmentation=False):
     """Walk root_dir and build train/test :class:`ZebraWritingDataset` objects.
  
     This discovers all CSV files, slices them into chunks according to the chosen
@@ -656,8 +621,6 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
             (informational; not used for file lookup — *root_dir* is used instead).
         pressure_threshold (float): Values <= this are treated as pen-up / silence.
         augmentation (bool): Enable augmentation for the training set.
-        test_list (list | None): Fixed test recordings from :func:`load_test_list`.
-            If given, *test_ratio* is ignored and all other files are used for training.
  
     Returns:
         tuple[:class:`ZebraWritingDataset`, :class:`ZebraWritingDataset`]:
@@ -697,13 +660,10 @@ def split_dataset_all_zero_chunks(root_dir, feature_cols, normalize=True, test_r
     # os.walk returns files in an order that depends on the machine, so sort them first:
     # the same seed then gives the same split everywhere
     all_file_samples.sort()
-    if test_list is not None:
-        train_files, test_files = split_by_test_list(all_file_samples, test_list)
-    else:
-        np.random.shuffle(all_file_samples)
-        split_idx = int(len(all_file_samples) * (1 - test_ratio))
-        train_files = all_file_samples[:split_idx]
-        test_files = all_file_samples[split_idx:]
+    np.random.shuffle(all_file_samples)
+    split_idx = int(len(all_file_samples) * (1 - test_ratio))
+    train_files = all_file_samples[:split_idx]
+    test_files = all_file_samples[split_idx:]
 
     def generate_chunk_samples(file_list):
         """Convert a list of (file, label, task) tuples into sequence samples.
@@ -857,12 +817,11 @@ def collate_fn(batch, pad_type="zero"):
     return sequences_padded, labels, file_names, pads
 
 def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_ratio=0.2, tasks=[],
-                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0, augmentation=False,
-                    test_list=None):
+                    version=1, min_len=None, max_len=None, seq_len=200, segment_type="rising", pressure_threshold=15.0, augmentation=False):
     train_dataset, test_dataset = split_dataset_all_zero_chunks(
         root_dir, feature_cols, normalize, test_ratio=test_ratio, tasks=tasks,
         version=version, min_len=min_len, max_len=max_len, seq_len=seq_len, segment_type=segment_type,
-        data_dir=root_dir, pressure_threshold=pressure_threshold, augmentation=augmentation, test_list=test_list
+        data_dir=root_dir, pressure_threshold=pressure_threshold, augmentation=augmentation
     )
     """Build datasets and wrap in DataLoaders.
  
@@ -880,7 +839,6 @@ def get_dataloaders(root_dir, feature_cols, batch_size=32, normalize=True, test_
         segment_type (str): Mountain phase for v5 (``"rising"``/``"middle"``/``"falling"``).
         pressure_threshold (float): Silence threshold.
         augmentation (bool): Enable augmentation on the training loader.
-        test_list (list | None): Fixed test recordings from :func:`load_test_list`.
  
     Returns:
         tuple[:class:`DataLoader` | None, :class:`DataLoader`]:

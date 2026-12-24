@@ -2,6 +2,8 @@ __pycache__/
 
 data/*
 !data/.gitkeep
+# earlier CSV export used for the paper (see README: Recompute the attribution scores of the paper)
+data_/
 
 outputs/
 saved_models/
@@ -33,4 +35,3 @@ plots/supplementary/train_log_analysis/plots/
 plots/supplementary/train_log_analysis/*.csv
 plots/supplementary/train_log_analysis/*.png
 demographics*.csv
-test_recordings*.csv

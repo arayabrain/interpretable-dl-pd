@@ -1,13 +1,18 @@
 """
 Statistical tests on feature attribution scores (IG & Occlusion).
 
+All tests use participants as the unit of analysis. The stroke-level phase
+scores in the .npz (one row per stroke and phase) are first averaged within
+each participant, using the "<phase>_subjects" arrays, so that each
+participant contributes one value per feature and phase. The all-phase value
+of a participant is the mean of its three phase values.
+
 Figure 1 (Main):
-  Vertical grouped bar plot (rising / horizontal / falling) matching the
-  original Fig 2a/2b style, with 1-sample Wilcoxon signed-rank test
-  significance markers above each feature group.
+  Vertical grouped bar plot (rising / horizontal / falling), with markers for
+  a Friedman test across the three phases for each feature (Bonferroni, k = 20).
 
 Figure S – Combined:
-  Ranked horizontal bar plot (median, all phases combined) with pairwise
+  Ranked horizontal bar plot (mean, all phases combined) with pairwise
   Wilcoxon signed-rank (paired) brackets between adjacent features.
 
 Figures S – Per Phase (separate files):
@@ -17,7 +22,7 @@ Figures S – Per Phase (separate files):
 import numpy as np
 import matplotlib
 import matplotlib.pyplot as plt
-from scipy.stats import wilcoxon
+from scipy.stats import wilcoxon, friedmanchisquare
 import warnings
 
 matplotlib.rcParams["font.family"] = "Times New Roman"
@@ -93,21 +98,63 @@ def _get_group_color(feat_idx):
     return "#95A5A6"
 
 
+# ── Participant-level aggregation ─────────────────────────────────────────────
+def aggregate_by_participant(data):
+    """Average the stroke-level |attribution| within each participant.
+
+    Returns the sorted participant IDs and a dict mapping each phase key to an
+    array of shape (n_participants, n_features). A participant without any
+    stroke in a phase gets NaN for that phase.
+    """
+    subjects = sorted(set().union(*[set(data[f"{k}_subjects"].tolist()) for k in phase_keys]))
+    phase_part = {}
+    for key in phase_keys:
+        rows = np.abs(data[key])
+        subj = data[f"{key}_subjects"]
+        out = np.full((len(subjects), rows.shape[1]), np.nan)
+        for i, s in enumerate(subjects):
+            mask = subj == s
+            if mask.any():
+                out[i] = np.nanmean(rows[mask], axis=0)
+        phase_part[key] = out
+    return subjects, phase_part
+
+
 # ── Statistical helpers ───────────────────────────────────────────────────────
-def wilcoxon_test_per_feature(abs_attr):
-    n_features = abs_attr.shape[1]
-    pvals = np.ones(n_features)
-    for j in range(n_features):
-        col = abs_attr[:, j]
-        col = col[~np.isnan(col)]
-        col_nz = col[col != 0]
-        if len(col_nz) < 10:
-            continue
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            _, p = wilcoxon(col_nz, alternative="greater")
-        pvals[j] = p
+def friedman_test_per_feature(phase_part):
+    """Friedman test across the three phases for each feature.
+
+    Uses the participants that have all three phases. Returns uncorrected p-values.
+    """
+    X = np.stack([phase_part[k] for k in phase_keys])  # (3, n_participants, n_features)
+    ok = ~np.isnan(X).any(axis=(0, 2))
+    pvals = np.ones(X.shape[2])
+    for j in range(X.shape[2]):
+        pvals[j] = friedmanchisquare(*X[:, ok, j]).pvalue
     return pvals
+
+
+def phase_posthoc(phase_part, ref="falling"):
+    """Paired two-sided Wilcoxon tests of the `ref` phase against each other phase.
+
+    Returns {other_phase: (p_uncorrected array, fraction of participants with ref > other)}.
+    """
+    out = {}
+    for other in phase_keys:
+        if other == ref:
+            continue
+        a, b = phase_part[ref], phase_part[other]
+        pvals = np.ones(a.shape[1])
+        frac = np.full(a.shape[1], np.nan)
+        for j in range(a.shape[1]):
+            m = ~(np.isnan(a[:, j]) | np.isnan(b[:, j]))
+            d = a[m, j] - b[m, j]
+            frac[j] = np.mean(d > 0)
+            d = d[d != 0]
+            if len(d) >= 10:
+                pvals[j] = wilcoxon(d, alternative="two-sided").pvalue
+        out[other] = (pvals, frac)
+    return out
 
 
 def significance_marker(p):
@@ -185,7 +232,8 @@ def plot_ranked_barh(abs_attr, title, panel_label, fname_stem, ax=None):
     ax.set_yticks(y_pos)
     ax.set_yticklabels(ranked_labels, fontsize=12, fontweight="bold")
     ax.invert_yaxis()
-    ax.set_xlabel("Mean |Attribution|  (error bars: SEM)", fontsize=14, fontweight="bold")
+    ax.set_xlabel(f"Mean |Attribution| across participants  (n = {int(n_valid.max())}; error bars: SEM)",
+                  fontsize=14, fontweight="bold")
     ax.tick_params(axis="x", labelsize=12)
     ax.set_title(title, fontsize=14, fontweight="bold", pad=12)
     ax.spines["top"].set_visible(False)
@@ -248,6 +296,8 @@ def plot_grouped_bar_on_ax(ax, means_phase, sems_phase, pvals_corr,
     n_f = means_phase.shape[1]
     x = np.arange(n_f)
     width = 0.26
+    # keep the tallest bar (and its marker) inside the axes
+    ylim_top = max(ylim_top, float(np.nanmax(means_phase + sems_phase)) * 1.12)
 
     for i, (label, color) in enumerate(zip(legend_labels, phase_colors_bar)):
         ax.bar(x + (i - 1) * width, means_phase[i], width,
@@ -287,42 +337,52 @@ def plot_grouped_bar_on_ax(ax, means_phase, sems_phase, pvals_corr,
 def _load_method_data(npz_path, method_name):
     """Return dict with everything needed for plotting one method."""
     data = np.load(npz_path, allow_pickle=True)
+    subjects, phase_part = aggregate_by_participant(data)
 
     means_phase, sems_phase = [], []
     for key in phase_keys:
-        arr = data[key]
+        arr = phase_part[key]
         nv = np.sum(~np.isnan(arr), axis=0)
         means_phase.append(np.nanmean(arr, axis=0))
         sems_phase.append(np.nanstd(arr, axis=0, ddof=1) / np.sqrt(nv))
     means_phase = np.array(means_phase)
     sems_phase = np.array(sems_phase)
 
-    combined = np.concatenate([data[k] for k in phase_keys], axis=0)
-    abs_attr = np.abs(combined)
+    # all phases combined: per participant, the mean of its three phase values
+    abs_attr = np.nanmean(np.stack([phase_part[k] for k in phase_keys]), axis=0)
 
-    pvals_raw = wilcoxon_test_per_feature(abs_attr)
+    pvals_raw = friedman_test_per_feature(phase_part)
     pvals_corr = np.minimum(pvals_raw * N_FEATURES, 1.0)
+    posthoc = phase_posthoc(phase_part, ref="falling")
+    k_post = N_FEATURES * len(posthoc)
 
     overall_means = np.nanmean(abs_attr, axis=0)
     overall_medians = np.nanmedian(abs_attr, axis=0)
     rank_order = np.argsort(overall_means)[::-1]
 
-    # Print Wilcoxon table
+    n_strokes = {k: len(data[k]) for k in phase_keys}
     print(f"\n{'='*70}")
-    print(f"  {method_name}: Wilcoxon signed-rank test (H0: median=0)")
-    print(f"  Bonferroni correction (k={N_FEATURES})")
+    print(f"  {method_name}: {len(subjects)} participants; stroke rows "
+          + ", ".join(f"{k} {n}" for k, n in n_strokes.items()))
+    print(f"  Friedman test across phases, Bonferroni (k={N_FEATURES});")
+    print(f"  falling vs rising / horizontal: paired Wilcoxon, Bonferroni (k={k_post})")
     print(f"{'='*70}")
     print(f"  {'Rank':<5} {'Feature':<25} {'Mean':>8} {'Median':>8} "
-          f"{'p_corr':>10} {'Sig':>5}")
-    print(f"  {'-'*63}")
+          f"{'p_Fried':>10} {'Sig':>5} {'fal>ris':>8} {'p':>9} {'fal>hor':>8} {'p':>9}")
+    print(f"  {'-'*100}")
     for r, idx in enumerate(rank_order, 1):
+        p_r, f_r = posthoc["rising"][0][idx], posthoc["rising"][1][idx]
+        p_m, f_m = posthoc["middle"][0][idx], posthoc["middle"][1][idx]
         print(f"  {r:<5} {feature_labels_short[idx]:<25} "
               f"{overall_means[idx]:8.4f} {overall_medians[idx]:8.4f} "
               f"{pvals_corr[idx]:10.2e} "
-              f"{significance_marker(pvals_corr[idx]):>5}")
+              f"{significance_marker(pvals_corr[idx]):>5} "
+              f"{f_r:8.2f} {min(p_r * k_post, 1.0):9.2e} {f_m:8.2f} {min(p_m * k_post, 1.0):9.2e}")
+    print("  (fal>ris, fal>hor: fraction of participants whose falling value is higher; p: Bonferroni-corrected)")
 
-    return dict(data=data, means_phase=means_phase, sems_phase=sems_phase,
-                abs_attr=abs_attr, pvals_corr=pvals_corr)
+    return dict(data=data, subjects=subjects, phase_part=phase_part,
+                means_phase=means_phase, sems_phase=sems_phase,
+                abs_attr=abs_attr, pvals_corr=pvals_corr, posthoc=posthoc)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -335,7 +395,7 @@ def make_plots(npz_path, method_name, short_title, panel_label,
     sems_phase = d["sems_phase"]
     abs_attr = d["abs_attr"]
     pvals_corr = d["pvals_corr"]
-    data = d["data"]
+    phase_part = d["phase_part"]
 
     # ── Main – vertical grouped bar ──────────────────────────────────────────
     fig, ax = plt.subplots(figsize=(14, 5.5), dpi=150)
@@ -343,7 +403,7 @@ def make_plots(npz_path, method_name, short_title, panel_label,
                            panel_label=panel_label, title="",
                            ylim_top=ylim_top, ylim_bottom=ylim_bottom)
     plt.tight_layout()
-    fn = f"Fig_stat_{method_name.replace(' ', '_')}_Wilcoxon"
+    fn = f"Fig_stat_{method_name.replace(' ', '_')}_Friedman"
     plt.savefig(f"png/{fn}.png", dpi=300, bbox_inches="tight")
     plt.savefig(f"pdf/{fn}.pdf", bbox_inches="tight")
     plt.show()
@@ -363,7 +423,7 @@ def make_plots(npz_path, method_name, short_title, panel_label,
     for phase_idx, (key, phase_name) in enumerate(
         zip(phase_keys, legend_labels)
     ):
-        phase_data = np.abs(data[key])
+        phase_data = phase_part[key]
         print(f"\n--- {method_name}: {phase_name} ---")
         plot_ranked_barh(
             phase_data,
@@ -387,47 +447,50 @@ def make_combined_figure(base="."):
     ig = _load_method_data(f"{base}/Fig2a_IG_phases.npz", "Integrated Gradients")
     oc = _load_method_data(f"{base}/Fig2b_Occlusion_phases.npz", "Occlusion")
 
-    # ── Layout: 2 rows ───────────────────────────────────────────────────────
-    # Row 1: two ranked horizontal bar plots  (a, b) – tall
-    # Row 2: two vertical grouped bar plots   (c, d) – shorter
-    fig = plt.figure(figsize=(24, 22), dpi=150)
-    gs = fig.add_gridspec(2, 2, height_ratios=[1.2, 1],
-                          hspace=0.35, wspace=0.35)
+    # ── Layout: 3 rows ───────────────────────────────────────────────────────
+    # Row 1: two ranked horizontal bar plots  (A, B) side by side
+    # Row 2: IG vertical grouped bar plot     (C) full width
+    # Row 3: Occlusion vertical grouped bar   (D) full width
+    # C and D need more space between them (rotated tick labels) than A/B and C
+    fig = plt.figure(figsize=(24, 26), dpi=150)
+    outer = fig.add_gridspec(2, 1, height_ratios=[1.2, 2], hspace=0.16)
+    top = outer[0].subgridspec(1, 2, wspace=0.35)
+    bottom = outer[1].subgridspec(2, 1, hspace=0.9)
 
-    ax_a = fig.add_subplot(gs[0, 0])
-    ax_b = fig.add_subplot(gs[0, 1])
-    ax_c = fig.add_subplot(gs[1, 0])
-    ax_d = fig.add_subplot(gs[1, 1])
+    ax_a = fig.add_subplot(top[0, 0])
+    ax_b = fig.add_subplot(top[0, 1])
+    ax_c = fig.add_subplot(bottom[0])
+    ax_d = fig.add_subplot(bottom[1])
 
-    # ── a: IG ranked barh ────────────────────────────────────────────────────
+    # ── A: IG ranked barh ────────────────────────────────────────────────────
     plot_ranked_barh(
         ig["abs_attr"],
         title="Integrated Gradients: Feature Ranking (all phases)",
-        panel_label="a",
+        panel_label="A",
         fname_stem="",
         ax=ax_a,
     )
 
-    # ── b: Occlusion ranked barh ─────────────────────────────────────────────
+    # ── B: Occlusion ranked barh ─────────────────────────────────────────────
     plot_ranked_barh(
         oc["abs_attr"],
         title="Occlusion: Feature Ranking (all phases)",
-        panel_label="b",
+        panel_label="B",
         fname_stem="",
         ax=ax_b,
     )
 
-    # ── c: IG vertical grouped bar ───────────────────────────────────────────
+    # ── C: IG vertical grouped bar ───────────────────────────────────────────
     plot_grouped_bar_on_ax(
         ax_c, ig["means_phase"], ig["sems_phase"], ig["pvals_corr"],
-        panel_label="c", title="Integrated Gradient",
+        panel_label="C", title="Integrated Gradient",
         ylim_top=0.42, ylim_bottom=0,
     )
 
-    # ── d: Occlusion vertical grouped bar ────────────────────────────────────
+    # ── D: Occlusion vertical grouped bar ────────────────────────────────────
     plot_grouped_bar_on_ax(
         ax_d, oc["means_phase"], oc["sems_phase"], oc["pvals_corr"],
-        panel_label="d", title="Occlusion",
+        panel_label="D", title="Occlusion",
         ylim_top=0.42, ylim_bottom=-0.1,
     )
 
